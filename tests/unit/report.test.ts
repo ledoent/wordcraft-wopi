@@ -1,0 +1,41 @@
+// scripts/report.mjs: the Markdown the results workflow publishes, from a small results directory.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const counts = { paragraphs: 3, headings: 1, listItems: 0, tables: 0, pictures: 0, comments: 0, trackedChanges: 2, boldRuns: 1 };
+
+function results(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'report-'));
+  const json = (path: string, v: unknown) => {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), JSON.stringify(v));
+  };
+  const editing = (loadMs: number[], transferMiB: number[], sessionMiB: number[]) => ({ memMiB: { avg: 100, max: 110 }, cpuPct: { avg: 5, max: 20 }, loadMs, transferMiB, sessionMiB, failedOpens: 0, browserRssMiB: { added: 600 } });
+  json('bench-collabora.json', { imageMiB: 1258, scenarios: { idle: { memMiB: { avg: 547, max: 550 }, cpuPct: { avg: 1, max: 2 } }, oneEditor: editing([8700], [1.5], [6.2]) } });
+  // WordCraft's run lost its docker stats for one scenario: no figures, not zeros.
+  json('bench-wordcraft.json', { imageMiB: 432, scenarios: { idle: { samples: 0, memMiB: null, cpuPct: null }, oneEditor: editing([7800, 7000, 9000], [15.9], [16]) } });
+  json('fidelity-collabora/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: true, before: counts, after: counts } } });
+  json('fidelity-wordcraft/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: false, before: counts, after: { ...counts, trackedChanges: 0 } } } });
+  json('render/render-compare.json', { 'a.docx': { collabora: { changedPct: 0.07, sizeChanged: false }, wordcraft: { changedPct: 0.98, sizeChanged: true } } });
+  return execFileSync('node', ['scripts/report.mjs', dir], { encoding: 'utf8' });
+}
+
+describe('report.mjs', () => {
+  const md = results();
+  const row = (start: string) => md.split('\n').find((l) => l.startsWith(start));
+
+  it('puts both backends side by side, with missing figures shown as missing', () => {
+    expect(row('| Idle |')).toBe('| Idle | 547 / 550 MiB | – / – | 1 / 2% | – / – |');
+    expect(md).toContain('Image size: Collabora 1258 MiB, WordCraft 432 MiB.');
+  });
+
+  it('reports median open time and what each tab received', () => {
+    expect(row('| One editor | Open time')).toBe('| One editor | Open time (median) | 8700 ms | 7800 ms |');
+    expect(row('| One editor | Received to open')).toBe('| One editor | Received to open (median per tab) | 1.5 MiB | 15.9 MiB |');
+    expect(row('| One editor | Received over')).toBe('| One editor | Received over the scenario (median per tab) | 6.2 MiB | 16 MiB |');
+    expect(row('| Five documents | Open time')).toBe('| Five documents | Open time (median) | – | – |');
+  });
+});

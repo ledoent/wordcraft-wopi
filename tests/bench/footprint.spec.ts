@@ -1,6 +1,6 @@
 // What the office server costs: its container's memory and CPU while idle, with one editor, five
 // editors in one document and five documents open; how long a document takes to open; how much
-// the browser downloads; and how much memory the browser uses.
+// the browser receives; and how much memory the browser uses.
 //   BACKEND=wordcraft pnpm bench footprint
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { test, type Browser, type Page } from '@playwright/test';
 import { BACKEND, focusDocument, makeDocx, openInOffice, signedIn, unique, uploadToWorkshop } from '../e2e/nextcloud.js';
 
 const CONTAINER = `wordcraft-wopi-${BACKEND}-1`;
-const OFFICE = 'http://office.localhost:8080';
+const OFFICE = '://office.localhost:8080';
 const SAMPLE_MS = 1000;
 const MiB = 1048576;
 const results: Record<string, unknown> = {};
@@ -76,15 +76,22 @@ function rssDelta(before: number | null) {
   return before === null || after === null ? null : { before, after, added: round(after - before) };
 }
 
-/** Bytes the page receives from the office server over HTTP. */
+/**
+ * Bytes the page receives from the office server: HTTP responses and WebSocket frames. Collabora
+ * draws on the server and streams tiles over its WebSocket, so HTTP alone would undercount it.
+ */
 function received(page: Page): () => number {
   let bytes = 0;
   page.on('requestfinished', (req) => {
-    if (!req.url().startsWith(OFFICE)) return;
+    if (!req.url().includes(OFFICE)) return;
     void req
       .sizes()
       .then((s) => (bytes += s.responseBodySize + s.responseHeadersSize))
       .catch(() => {});
+  });
+  page.on('websocket', (ws) => {
+    if (!ws.url().includes(OFFICE)) return;
+    ws.on('framereceived', (f) => (bytes += typeof f.payload === 'string' ? Buffer.byteLength(f.payload) : f.payload.length));
   });
   return () => bytes;
 }
@@ -92,7 +99,8 @@ function received(page: Page): () => number {
 /**
  * Open the files for each user in turn (each in a fresh browser context, so every open is cold),
  * then type a little in each, all while sampling the office container. Records under `key`:
- * per-open time and bytes received by the time it opened, opens that failed, the container's memory and CPU, and the browser memory added.
+ * per-open time and bytes received by the time it opened, bytes received over the whole scenario,
+ * opens that failed, the container's memory and CPU, and the browser memory added.
  */
 async function scenario(browser: Browser, key: string, users: string[], fileIds: string[]): Promise<void> {
   const rssBefore = browserRssMiB();
@@ -128,6 +136,7 @@ async function scenario(browser: Browser, key: string, users: string[], fileIds:
     ...summary(s.stop()),
     loadMs,
     transferMiB: toOpenMiB,
+    sessionMiB: opened.map(({ bytes }) => round(bytes() / MiB)),
     failedOpens,
     browserRssMiB: rssDelta(rssBefore),
   };

@@ -34,16 +34,46 @@ const W_PARAGRAPH = /<w:p\b[^>]*\/>|<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;
 const W_TEXT = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g; // <w:delText> (deleted text) doesn't match
 const W_RUN = /<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g;
 const W_BOLD = /<w:b\/>|<w:b w:val="(?:1|true|on)"\/>/;
+const pPrOf = (xml: string) => /<w:pPr>[\s\S]*?<\/w:pPr>/.exec(xml)?.[0] ?? '';
+/** true or false if these paragraph properties set numbering (numId 0 removes it), null if they don't say. */
+const numbering = (pPr: string): boolean | null => {
+  const id = /<w:numPr>[\s\S]*?<w:numId w:val="(\d+)"/.exec(pPr)?.[1];
+  return id === undefined ? null : id !== '0';
+};
+
+/** Paragraph styles that number their paragraphs, directly or through the style they're based on. */
+function numberedStyles(styles: string): Set<string> {
+  const own = new Map<string, { numbered: boolean | null; basedOn?: string }>();
+  // Self-closed styles first, so one can't open a match that runs into the next style's body.
+  for (const m of styles.matchAll(/<w:style\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:style>)/g)) {
+    const id = /w:styleId="([^"]+)"/.exec(m[1]!)?.[1];
+    const body = m[2] ?? '';
+    if (id) own.set(id, { numbered: numbering(pPrOf(body)), basedOn: /<w:basedOn w:val="([^"]+)"/.exec(body)?.[1] });
+  }
+  const resolve = (id: string | undefined, depth = 0): boolean => {
+    const s = id === undefined ? undefined : own.get(id);
+    return !s || depth > 20 ? false : (s.numbered ?? resolve(s.basedOn, depth + 1));
+  };
+  return new Set([...own.keys()].filter((id) => resolve(id)));
+}
+
+/** A list item: numbered by its own properties, or else by its paragraph style. */
+function isListItem(paragraph: string, numberedStyle: Set<string>): boolean {
+  const pPr = pPrOf(paragraph);
+  return numbering(pPr) ?? numberedStyle.has(/<w:pStyle w:val="([^"]+)"/.exec(pPr)?.[1] ?? '');
+}
 
 async function docx(zip: JSZip, doc: string): Promise<Structure> {
   const comments = (await zip.file('word/comments.xml')?.async('string')) ?? '';
+  const numberedStyle = numberedStyles((await zip.file('word/styles.xml')?.async('string')) ?? '');
   const paras = doc.match(W_PARAGRAPH) ?? [];
   return {
     format: 'docx',
     text: unescapeXml(paras.map((p) => [...p.matchAll(W_TEXT)].map((t) => t[1]).join('')).join('\n')),
     paragraphs: paras.length,
     headings: count(doc, /<w:pStyle w:val="(?:Heading\d|heading\d|Title)"/g),
-    listItems: count(doc, /<w:numPr>/g),
+    // python-docx's "List Bullet" numbers through the style; LibreOffice writes <w:numPr> on each.
+    listItems: paras.filter((p) => isListItem(p, numberedStyle)).length,
     tables: count(doc, /<w:tbl>/g),
     pictures: count(doc, /<pic:pic[ >]|<v:imagedata /g),
     comments: count(comments, /<w:comment /g),

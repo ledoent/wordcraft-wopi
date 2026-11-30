@@ -10,8 +10,12 @@ async function zipOf(files: Record<string, string>): Promise<Buffer> {
 }
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-const docx = (body: string, comments?: string) =>
-  zipOf({ 'word/document.xml': `<w:document ${W}><w:body>${body}</w:body></w:document>`, ...(comments ? { 'word/comments.xml': `<w:comments ${W}>${comments}</w:comments>` } : {}) });
+const docx = (body: string, comments?: string, styles?: string) =>
+  zipOf({
+    'word/document.xml': `<w:document ${W}><w:body>${body}</w:body></w:document>`,
+    ...(comments ? { 'word/comments.xml': `<w:comments ${W}>${comments}</w:comments>` } : {}),
+    ...(styles ? { 'word/styles.xml': `<w:styles ${W}>${styles}</w:styles>` } : {}),
+  });
 const odt = (body: string, automaticStyles = '', styles = '') =>
   zipOf({
     'content.xml': `<office:document-content><office:automatic-styles>${automaticStyles}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`,
@@ -45,11 +49,30 @@ describe('structureOf (.docx)', () => {
     expect(s.boldRuns).toBe(2);
   });
 
+  it('counts list items numbered by their paragraph style, as well as directly', async () => {
+    const para = (style: string, numPr = '') => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${numPr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>`;
+    const s = await structureOf(
+      await docx(
+        para('ListBullet') + // numbered by its style
+          para('MyList') + // by the style it's based on
+          para('ListBullet', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>') + // numbering removed
+          para('Normal', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr>') + // numbered directly
+          para('Subtitle'), // a level, but no list
+        undefined,
+        '<w:style w:type="paragraph" w:styleId="Normal"/>' + // self-closed: must not swallow the next style
+          '<w:style w:type="paragraph" w:styleId="ListBullet"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>' +
+          '<w:style w:type="paragraph" w:styleId="MyList"><w:basedOn w:val="ListBullet"/></w:style>' +
+          '<w:style w:type="paragraph" w:styleId="Subtitle"><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>',
+      ),
+    );
+    expect(s.listItems).toBe(3);
+  });
+
   it('counts headings, list items, tables, pictures and comments', async () => {
     const s = await structureOf(
       await docx(
         '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr></w:p><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>' +
-          '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr></w:p>' +
+          '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:p>' +
           '<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>' +
           '<w:p><w:r><w:drawing><pic:pic xmlns:pic="p"/></w:drawing></w:r><w:r><w:pict><v:imagedata r:id="1"/></w:pict></w:r></w:p>',
         '<w:comment w:id="0"><w:p/></w:comment>',

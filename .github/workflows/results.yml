@@ -1,0 +1,74 @@
+# Phase 4: the numbers. Footprint and round-trip fidelity on both backends, then one report.
+name: results
+
+on:
+  pull_request:
+    paths: [tests/bench/**, scripts/report.mjs, scripts/render-compare.mjs, .github/workflows/results.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [collabora, wordcraft]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: echo "127.0.0.1 nextcloud.localhost office.localhost" | sudo tee -a /etc/hosts
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Make the corpus
+        run: |
+          python3 -m venv .venv && .venv/bin/pip install -q python-docx==1.2.0 odfpy==1.4.1
+          .venv/bin/python tests/bench/make_corpus.py test-results/corpus
+      - run: bash compose/up.sh ${{ matrix.backend }}
+      - run: BACKEND=${{ matrix.backend }} CORPUS=test-results/corpus pnpm exec playwright test -c playwright.bench.config.ts
+      - if: failure()
+        run: docker compose -f compose/compose.yaml --profile ${{ matrix.backend }} logs --no-color > test-results/compose-${{ matrix.backend }}.log 2>&1 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.backend }}
+          path: test-results/
+          retention-days: 14
+
+  report:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench-*
+          merge-multiple: true
+          path: test-results
+      - name: One renderer for every page (stand-alone Collabora)
+        run: |
+          docker run -d --name renderer -p 127.0.0.1:9980:9980 --cap-add MKNOD \
+            -e extra_params="--o:ssl.enable=false --o:admin_console.enable=false" \
+            docker.io/collabora/code:26.04.5.1.1@sha256:bb8f3c9c5c9016045f25fccb5f0649be94469ebc7c7cc379f3576e470cccf33d
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:9980/hosting/discovery >/dev/null && break; sleep 2; done
+      - run: node scripts/render-compare.mjs test-results/corpus test-results/render test-results/fidelity-collabora test-results/fidelity-wordcraft
+      - run: node scripts/report.mjs test-results | tee test-results/results.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: |
+            test-results/results.md
+            test-results/bench-*.json
+            test-results/fidelity-*/results.json
+            test-results/render/
+          retention-days: 30

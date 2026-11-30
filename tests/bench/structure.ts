@@ -1,0 +1,68 @@
+// What a round trip can lose, counted from the document's own XML: paragraphs, headings, list
+// items, tables, pictures, comments, emphasis, and the text itself.
+import JSZip from 'jszip';
+
+export interface Structure {
+  format: 'docx' | 'odt';
+  text: string;
+  paragraphs: number;
+  headings: number;
+  listItems: number;
+  tables: number;
+  pictures: number;
+  comments: number;
+  boldRuns: number;
+  pages?: number;
+}
+
+const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+
+export async function structureOf(bytes: Buffer): Promise<Structure> {
+  const zip = await JSZip.loadAsync(bytes);
+  const doc = await zip.file('word/document.xml')?.async('string');
+  if (doc) {
+    const comments = (await zip.file('word/comments.xml')?.async('string')) ?? '';
+    const paras = [...doc.matchAll(/<w:p[ >][\s\S]*?<\/w:p>/g)].map((m) => m[0]);
+    return {
+      format: 'docx',
+      text: paras.map((p) => [...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((t) => t[1]).join('')).join('\n'),
+      paragraphs: paras.length,
+      headings: count(doc, /<w:pStyle w:val="(?:Heading\d|heading\d|Title)"/g),
+      listItems: count(doc, /<w:numPr>/g),
+      tables: count(doc, /<w:tbl>/g),
+      pictures: count(doc, /<w:drawing>|<w:pict>/g),
+      comments: count(comments, /<w:comment /g),
+      boldRuns: count(doc, /<w:b\/>|<w:b w:val="(?:1|true)"\/>/g),
+    };
+  }
+  const content = await zip.file('content.xml')?.async('string');
+  if (!content) throw new Error('neither .docx nor .odt');
+  const body = content.slice(content.indexOf('<office:body'));
+  return {
+    format: 'odt',
+    text: body
+      .replace(/<text:(p|h)[ >]/g, '\n<text:$1 ')
+      .replace(/<text:s\/>/g, ' ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .trim(),
+    paragraphs: count(body, /<text:p[ >/]/g) + count(body, /<text:h[ >]/g),
+    headings: count(body, /<text:h[ >]/g),
+    listItems: count(body, /<text:list-item[ >]/g),
+    tables: count(body, /<table:table /g),
+    pictures: count(body, /<draw:image /g),
+    comments: count(body, /<office:annotation[ >]/g),
+    boldRuns: count(content, /fo:font-weight="bold"/g),
+  };
+}
+
+/** Normalise text for comparison: whitespace runs collapsed, empty lines dropped. */
+export function normaliseText(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}

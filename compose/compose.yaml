@@ -106,10 +106,14 @@ services:
     volumes:
       - ./secrets/proof-key.pem:/run/secrets/proof-key.pem:ro
       - wordcraft-data:/data
+    # Each check starts a Node process inside the container, which docker stats counts: check often
+    # while starting, then rarely, so the footprint benchmark measures the shim and not its probe.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:9980/hosting/discovery').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 2s
-      retries: 60
+      start_period: 120s
+      start_interval: 2s
+      interval: 300s
+      retries: 3
     networks:
       stack:
         aliases: [office-backend]

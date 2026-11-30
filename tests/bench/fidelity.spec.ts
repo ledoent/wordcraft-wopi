@@ -1,7 +1,7 @@
 // Round-trip fidelity: open each corpus document in the backend, add one word at the end, let it
 // save, and compare what Nextcloud then holds with the original.
-//   CORPUS=test-results/corpus BACKEND=wordcraft npx playwright test -c playwright.bench.config.ts fidelity
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+//   CORPUS=test-results/corpus BACKEND=wordcraft pnpm bench fidelity
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from '@playwright/test';
 import { BACKEND, eventually, focusDocument, openInOffice, saveNow, signedIn, unique, uploadToWorkshop, workshopFile } from '../e2e/nextcloud.js';
@@ -11,6 +11,7 @@ const CORPUS = process.env.CORPUS ?? 'test-results/corpus';
 const OUT = join('test-results', `fidelity-${BACKEND}`);
 const MARK = 'RTMARK';
 const results: Record<string, unknown> = {};
+if (!existsSync(CORPUS)) throw new Error(`No corpus at ${CORPUS}. Make one with tests/bench/make_corpus.py (README: Benchmarks).`);
 
 test.afterAll(() => {
   mkdirSync(OUT, { recursive: true });

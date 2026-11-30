@@ -117,6 +117,37 @@ bash compose/e2e.sh wordcraft                               # the same suite aga
 The compose stack uses `nextcloud.localhost:8080` and `office.localhost:8080`. Chromium resolves these on its
 own. For Node on macOS, add `127.0.0.1 nextcloud.localhost office.localhost` to `/etc/hosts`.
 
+### Benchmarks
+
+The `results` workflow takes the same measurements against both backends and publishes one report, in its job
+summary and its `results` artifact. To take them against a local compose stack:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install python-docx==1.2.0 odfpy==1.4.1
+.venv/bin/python tests/bench/make_corpus.py test-results/corpus   # generated, never committed
+bash compose/up.sh wordcraft                                       # or collabora
+BACKEND=wordcraft CORPUS=test-results/corpus pnpm bench            # test-results/bench-*.json, fidelity-*/
+node scripts/report.mjs test-results > results.md
+```
+
+- **Footprint** ([tests/bench/footprint.spec.ts](tests/bench/footprint.spec.ts)):
+  - the office container's memory and CPU (`docker stats`), while idle, with one editor, with five editors in one
+    document, and with five documents;
+  - how long each cold open takes;
+  - what each tab receives from the office server over HTTP and WebSocket, by the time the document opens and over
+    the whole scenario;
+  - the memory the browser adds (Linux only).
+- **Fidelity** ([tests/bench/fidelity.spec.ts](tests/bench/fidelity.spec.ts)): each corpus document is opened, one
+  word is appended, and the saved file is compared with the original. The comparison covers text, paragraphs,
+  headings, list items, tables, pictures, comments, tracked changes and bold runs
+  ([tests/bench/structure.ts](tests/bench/structure.ts)).
+- **Page renders** ([scripts/render-compare.mjs](scripts/render-compare.mjs)): page 1 of every original and saved
+  file is drawn by one stand-alone Collabora, so the pixel diff measures the saved file, not each backend's renderer.
+  It needs that Collabora on `:9980`; [the workflow](.github/workflows/results.yml) has the `docker run` line.
+
+GitHub's runners have no GPU, so every WordCraft tab draws in software on the same four cores. Open times with
+several tabs measure the runner more than they would a laptop with working graphics.
+
 ## Licence
 
 Apache-2.0. See [NOTICE](NOTICE) for the editor and relay this builds on. Based on WordCraft by the ArtCraft team,

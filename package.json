@@ -19,7 +19,8 @@
     "test": "vitest run",
     "compose:up": "bash compose/up.sh",
     "compose:down": "docker compose -f compose/compose.yaml --profile collabora --profile wordcraft down -v",
-    "test:e2e:compose": "bash compose/e2e.sh"
+    "test:e2e:compose": "bash compose/e2e.sh",
+    "bench": "playwright test -c playwright.bench.config.ts"
   },
   "dependencies": {
     "@fastify/formbody": "9.0.2",

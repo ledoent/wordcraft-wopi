@@ -14,8 +14,8 @@ function results(): string {
     writeFileSync(join(dir, path), JSON.stringify(v));
   };
   const editing = (loadMs: number[], transferMiB: number[], sessionMiB: number[]) => ({ memMiB: { avg: 100, max: 110 }, cpuPct: { avg: 5, max: 20 }, loadMs, transferMiB, sessionMiB, failedOpens: 0, browserRssMiB: { added: 600 } });
-  json('bench-collabora.json', { imageMiB: 1258, scenarios: { idle: { memMiB: { avg: 547, max: 550 }, cpuPct: { avg: 1, max: 2 } }, oneEditor: editing([8700], [1.5], [6.2]) } });
-  // WordCraft's run lost its docker stats for one scenario: no figures, not zeros.
+  json('bench-collabora.json', { imageMiB: 1258, scenarios: { idle: { memMiB: { avg: 547, max: 550 }, cpuPct: { avg: 1, max: 2 } }, oneEditor: editing([9100, 8300], [1.5], [6.2]) } });
+  // Collabora: two opens, so the median is their mean. WordCraft's run lost its docker stats for one scenario: no figures, not zeros.
   json('bench-wordcraft.json', { imageMiB: 432, scenarios: { idle: { samples: 0, memMiB: null, cpuPct: null }, oneEditor: editing([7800, 7000, 9000], [15.9], [16]) } });
   json('fidelity-collabora/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: true, before: counts, after: counts } } });
   json('fidelity-wordcraft/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: false, before: counts, after: { ...counts, trackedChanges: 0 } } } });

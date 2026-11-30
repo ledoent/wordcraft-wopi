@@ -13,7 +13,12 @@ const render = read('render/render-compare.json');
 const fmt = (v, unit = '') => (v === null || v === undefined || Number.isNaN(v) ? '–' : `${v}${unit}`);
 /** Page 1 pixels changed against the original; a different page size makes the figure a lower bound. */
 const pixels = (px) => (!px ? '–' : px.error ? px.error : `${fmt(px.changedPct, '%')}${px.sizeChanged ? ', page size changed' : ''}`);
-const median = (xs) => (xs?.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+const median = (xs) => {
+  if (!xs?.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : Math.round(((s[m - 1] + s[m]) / 2) * 10) / 10;
+};
 
 const lines = [];
 lines.push('## Server footprint (office container)', '');

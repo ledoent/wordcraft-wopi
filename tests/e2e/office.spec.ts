@@ -40,23 +40,37 @@ test('open, type, save, reopen', async ({ browser }) => {
   await again.close();
 });
 
-test('five editors each add a marker; the downloaded file has all five', async ({ browser }) => {
+test('five editors type at the same time, each on their own line; the downloaded file has all five', async ({ browser }) => {
+  // One prepared line per person, as people co-editing work in different places. Markers are
+  // lowercase letters and digits so AutoCorrect leaves them alone.
   const name = `${unique('five')}.docx`;
-  const id = await uploadToWorkshop(name, await makeDocx(['Workshop notes']));
+  const id = await uploadToWorkshop(name, await makeDocx(['Workshop notes', 'Editor 1:', 'Editor 2:', 'Editor 3:', 'Editor 4:', 'Editor 5:']));
   const pages = [];
   for (let i = 1; i <= 5; i++) {
     const p = await signedIn(browser, `editor${i}`);
     await openInOffice(p, id);
     pages.push(p);
   }
-  for (const [i, p] of pages.entries()) {
+  // Each person's caret to the end of their own line.
+  for (const [n, p] of pages.entries()) {
     await focusDocument(p);
-    await p.keyboard.press('Enter');
-    await p.keyboard.type(`five-marker-${i + 1}`, { delay: 25 });
+    await p.keyboard.press('Control+Home');
+    for (let k = 0; k <= n; k++) await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('End');
   }
+  // Everyone types at once, a character at a time.
+  const markers = pages.map((_, n) => ` zq${n + 1}mark`);
+  for (let c = 0; c < markers[0]!.length; c++) {
+    await Promise.all(pages.map((p, n) => p.keyboard.type(markers[n]![c]!)));
+    await pages[0]!.waitForTimeout(40);
+  }
+  await pages[0]!.waitForTimeout(3000);
   for (const p of pages) await saveNow(p);
-  const f = await eventually(() => workshopFile(name), (x) => [1, 2, 3, 4, 5].every((n) => x.text.includes(`five-marker-${n}`)), 'all five markers', 90_000);
-  for (let n = 1; n <= 5; n++) expect(f.text.split(`five-marker-${n}`).length - 1, `marker ${n} once`).toBe(1);
+  const f = await eventually(() => workshopFile(name), (x) => [1, 2, 3, 4, 5].every((n) => x.text.includes(`zq${n}mark`)), 'all five markers', 120_000);
+  for (let n = 1; n <= 5; n++) {
+    expect(f.text.split(`zq${n}mark`).length - 1, `marker ${n} exactly once`).toBe(1);
+    expect(f.text, `marker ${n} on its own line`).toContain(`Editor ${n}: zq${n}mark`);
+  }
   for (const p of pages) await p.close();
 });
 

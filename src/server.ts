@@ -1,6 +1,6 @@
 // Two listeners, as the plan lays out:
 //   internal :9980  what Nextcloud calls (richdocuments' wopi_url): discovery, capabilities, metrics
-//                   (and, later, /cool/convert-to). Never routed by the public Ingress.
+//                   and /cool/convert-to. Never routed by the public Ingress.
 //   public   :9990  what browsers reach (richdocuments' public_wopi_url): the editor host page, the
 //                   editor's static files, the session API and the relay WebSocket.
 

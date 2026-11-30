@@ -15,13 +15,26 @@ COPY src ./src
 COPY host ./host
 RUN pnpm build && pnpm prune --prod
 
+# Upstream WordCraft's command line, for /cool/convert-to (thumbnails, PDF). Checksum-pinned.
+FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS cli
+ARG TARGETARCH
+WORKDIR /cli
+COPY cli.lock.json ./
+RUN url=$(node -p "require('./cli.lock.json').assets['${TARGETARCH}'].url") \
+ && sum=$(node -p "require('./cli.lock.json').assets['${TARGETARCH}'].sha256") \
+ && curl -fsSL "$url" -o wordcraft.tar.gz \
+ && echo "$sum  wordcraft.tar.gz" | sha256sum -c - \
+ && tar -xzf wordcraft.tar.gz --wildcards --strip-components=2 '*/bin/wordcraft-cli' \
+ && ./wordcraft-cli --version
+
 FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
-ENV NODE_ENV=production DATA_DIR=/data
+ENV NODE_ENV=production DATA_DIR=/data WORDCRAFT_CLI=/opt/wordcraft/wordcraft-cli
 WORKDIR /app
 COPY --from=build /src/package.json ./
 COPY --from=build /src/node_modules ./node_modules
 COPY --from=build /src/dist ./dist
 COPY --from=build /src/editor ./editor
+COPY --from=cli /cli/wordcraft-cli /opt/wordcraft/wordcraft-cli
 COPY LICENSE NOTICE ./
 RUN mkdir -p /data && chown node:node /data
 USER node

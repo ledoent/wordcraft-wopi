@@ -41,6 +41,6 @@ describe('report.mjs', () => {
 
   it('shows each structure count, in bold where a round trip changed it', () => {
     expect(row('| a.docx | collabora |')).toBe('| a.docx | collabora | yes | yes | 3 | 1 | 0 | 0 | 0 | 0 | 2 | 1 | 0.07% |');
-    expect(row('| a.docx | wordcraft |')).toBe('| a.docx | wordcraft | yes | **no** | 3 | 1 | 0 | 0 | 0 | 0 | **2 → 0** | 1 | 0.98% |');
+    expect(row('| a.docx | wordcraft |')).toBe('| a.docx | wordcraft | yes | **no** | 3 | 1 | 0 | 0 | 0 | 0 | **2 → 0** | 1 | 0.98%, page size changed |');
   });
 });

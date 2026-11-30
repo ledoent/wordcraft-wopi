@@ -31,13 +31,21 @@ function common(a, b) {
   return [crop(a), crop(b), width, height, a.width !== b.width || a.height !== b.height];
 }
 
+const backendOf = (dir) => basename(dir).replace(/^fidelity-/, '');
 const results = {};
 for (const file of readdirSync(corpus).filter((f) => /\.(docx|odt)$/.test(f)).sort()) {
-  const original = await render(join(corpus, file));
-  writeFileSync(join(out, `${file}.original.png`), PNG.sync.write(original));
   results[file] = {};
+  let original;
+  try {
+    original = await render(join(corpus, file));
+  } catch (e) {
+    // Record it and carry on: one page the renderer can't draw mustn't cost the whole report.
+    for (const dir of fidelityDirs) results[file][backendOf(dir)] = { error: `original: ${e.message ?? e}` };
+    continue;
+  }
+  writeFileSync(join(out, `${file}.original.png`), PNG.sync.write(original));
   for (const dir of fidelityDirs) {
-    const backend = basename(dir).replace(/^fidelity-/, '');
+    const backend = backendOf(dir);
     const path = join(dir, file);
     if (!existsSync(path)) {
       results[file][backend] = { error: 'not round-tripped' };

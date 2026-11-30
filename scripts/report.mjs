@@ -11,6 +11,8 @@ const bench = Object.fromEntries(backends.map((b) => [b, read(`bench-${b}.json`)
 const fidelity = Object.fromEntries(backends.map((b) => [b, read(`fidelity-${b}/results.json`)]));
 const render = read('render/render-compare.json');
 const fmt = (v, unit = '') => (v === null || v === undefined || Number.isNaN(v) ? '–' : `${v}${unit}`);
+/** Page 1 pixels changed against the original; a different page size makes the figure a lower bound. */
+const pixels = (px) => (!px ? '–' : px.error ? px.error : `${fmt(px.changedPct, '%')}${px.sizeChanged ? ', page size changed' : ''}`);
 const median = (xs) => (xs?.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
 
 const lines = [];
@@ -49,8 +51,7 @@ for (const file of [...files].sort()) {
       continue;
     }
     const pair = (k) => (r.before[k] === r.after[k] ? fmt(r.after[k]) : `**${fmt(r.before[k])} → ${fmt(r.after[k])}**`);
-    const px = render?.[file]?.[b];
-    lines.push(`| ${file} | ${b} | ${r.formatKept ? 'yes' : '**no**'} | ${r.textIdentical ? 'yes' : '**no**'} | ${pair('paragraphs')} | ${pair('headings')} | ${pair('listItems')} | ${pair('tables')} | ${pair('pictures')} | ${pair('comments')} | ${pair('trackedChanges')} | ${pair('boldRuns')} | ${px?.error ? px.error : fmt(px?.changedPct, '%')} |`);
+    lines.push(`| ${file} | ${b} | ${r.formatKept ? 'yes' : '**no**'} | ${r.textIdentical ? 'yes' : '**no**'} | ${pair('paragraphs')} | ${pair('headings')} | ${pair('listItems')} | ${pair('tables')} | ${pair('pictures')} | ${pair('comments')} | ${pair('trackedChanges')} | ${pair('boldRuns')} | ${pixels(render?.[file]?.[b])} |`);
   }
 }
 lines.push('', 'Each round trip opens the document, types one word at the end and saves, so a few changed pixels are expected. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.');

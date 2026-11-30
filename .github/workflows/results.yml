@@ -60,7 +60,12 @@ jobs:
           docker run -d --name renderer -p 127.0.0.1:9980:9980 --cap-add MKNOD \
             -e extra_params="--o:ssl.enable=false --o:admin_console.enable=false" \
             docker.io/collabora/code:26.04.5.1.1@sha256:bb8f3c9c5c9016045f25fccb5f0649be94469ebc7c7cc379f3576e470cccf33d
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:9980/hosting/discovery >/dev/null && break; sleep 2; done
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9980/hosting/discovery >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs renderer 2>&1 | tail -50
+          echo "::error::The Collabora renderer never answered" && exit 1
       - run: node scripts/render-compare.mjs test-results/corpus test-results/render test-results/fidelity-collabora test-results/fidelity-wordcraft
       - run: node scripts/report.mjs test-results | tee test-results/results.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

@@ -35,7 +35,7 @@ for (const file of readdirSync(CORPUS).filter((f) => /\.(docx|odt)$/.test(f)).so
     await page.keyboard.type(` ${MARK}`, { delay: 30 });
     await saveNow(page);
     const saved = await eventually(() => workshopFile(name), (f) => f.text.includes(MARK), `${file} to save`, 90_000);
-    await page.close();
+    await page.context().close();
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(OUT, file), saved.bytes);
     const before = await structureOf(original);

@@ -3,7 +3,16 @@ name: results
 
 on:
   pull_request:
-    paths: [tests/bench/**, scripts/report.mjs, scripts/render-compare.mjs, .github/workflows/results.yml]
+    # The bench and what it imports. Shim changes are covered by ci.yml's compose suite; rerun the
+    # numbers for those by hand (workflow_dispatch) when they could move them.
+    paths:
+      - tests/bench/**
+      - tests/e2e/nextcloud.ts
+      - tests/e2e-fake/helpers.ts
+      - playwright.bench.config.ts
+      - scripts/report.mjs
+      - scripts/render-compare.mjs
+      - .github/workflows/results.yml
   workflow_dispatch:
 
 permissions:

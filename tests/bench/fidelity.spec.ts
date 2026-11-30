@@ -27,7 +27,11 @@ for (const file of readdirSync(CORPUS).filter((f) => /\.(docx|odt)$/.test(f)).so
     await openInOffice(page, id);
     const loadMs = Date.now() - t0;
     await focusDocument(page);
+    // Clicking may select whatever is under the pointer (a picture); collapse the selection to the
+    // very end before typing, so the marker is appended and replaces nothing.
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Control+End');
+    await page.keyboard.press('End');
     await page.keyboard.type(` ${MARK}`, { delay: 30 });
     await saveNow(page);
     const saved = await eventually(() => workshopFile(name), (f) => f.text.includes(MARK), `${file} to save`, 90_000);

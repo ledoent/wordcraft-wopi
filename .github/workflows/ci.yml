@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+
+  compose:
+    name: compose E2E (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [collabora]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - name: Resolve the test hostnames for Node as Chromium does
+        run: echo "127.0.0.1 nextcloud.localhost office.localhost" | sudo tee -a /etc/hosts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: bash compose/e2e.sh ${{ matrix.backend }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-${{ matrix.backend }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

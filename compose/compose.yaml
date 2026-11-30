@@ -1,0 +1,128 @@
+# Test stack: Nextcloud + richdocuments with either real Collabora or the WordCraft shim behind it.
+#
+#   docker compose -f compose/compose.yaml --profile collabora up -d    # baseline
+#   docker compose -f compose/compose.yaml --profile wordcraft up -d    # the shim
+#
+# Versions and digests match the retired pilot (ledoent/infra deployments/nextcloud-demo/release-lock.json).
+#
+# Every name is the same inside and outside the containers, as the pilot's hostAliases made them:
+# the browser reaches http://nextcloud.localhost:8080 and http://office.localhost:8080 through the
+# `edge` proxy (Chromium resolves *.localhost to loopback), and containers reach the same names
+# through network aliases on that proxy. Nextcloud talks to the office backend directly at
+# http://office-backend:9980, which is either service's alias: richdocuments' `wopi_url`.
+name: wordcraft-wopi
+
+x-nextcloud-env: &nextcloud-env
+  POSTGRES_HOST: postgresql
+  POSTGRES_DB: nextcloud
+  POSTGRES_USER: nextcloud
+  POSTGRES_PASSWORD: nextcloud-test-only
+  REDIS_HOST: redis
+  NEXTCLOUD_ADMIN_USER: admin
+  NEXTCLOUD_ADMIN_PASSWORD: admin-test-only
+  NEXTCLOUD_TRUSTED_DOMAINS: nextcloud.localhost:8080 nextcloud.localhost
+  OVERWRITECLIURL: http://nextcloud.localhost:8080
+  OVERWRITEHOST: nextcloud.localhost:8080
+  OVERWRITEPROTOCOL: http
+  TRUSTED_PROXIES: 172.31.240.0/24
+  PHP_MEMORY_LIMIT: 1024M
+
+services:
+  postgresql:
+    image: docker.io/library/postgres:17.11-bookworm@sha256:3645570cccdfa447589da9f57dd740faa29b30938e861289a5574b6ca6b03826
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud-test-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nextcloud -d nextcloud"]
+      interval: 2s
+      retries: 60
+    networks: [stack]
+
+  redis:
+    image: docker.io/library/redis:8.6.7-alpine@sha256:ac2da09bc822f325a9f68f533120b86fa39c1b8db46b3aa7c1bbea7fdfd4fcba
+    networks: [stack]
+
+  nextcloud:
+    image: docker.io/library/nextcloud:33.0.10-apache@sha256:a353c1bb14d9d70a4cbd677af586a7848d1e96d26130f225db4af75100609371
+    environment: *nextcloud-env
+    depends_on:
+      postgresql: { condition: service_healthy }
+      redis: { condition: service_started }
+    volumes:
+      - ./nextcloud-init.sh:/opt/wordcraft-wopi/nextcloud-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H 'Host: nextcloud.localhost:8080' http://localhost/status.php | grep -q '\"installed\":true'"]
+      interval: 3s
+      retries: 100
+    networks: [stack]
+
+  edge:
+    image: docker.io/library/caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      OFFICE_UPSTREAM: ${OFFICE_UPSTREAM:-collabora:9980}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      stack:
+        ipv4_address: 172.31.240.10
+        aliases: [nextcloud.localhost, office.localhost]
+
+  collabora:
+    profiles: [collabora]
+    image: docker.io/collabora/code:26.04.5.1.1@sha256:bb8f3c9c5c9016045f25fccb5f0649be94469ebc7c7cc379f3576e470cccf33d
+    environment:
+      aliasgroup1: http://nextcloud.localhost:8080
+      server_name: office.localhost:8080
+      extra_params: >-
+        --o:ssl.enable=false --o:ssl.termination=false --o:net.proto=IPv4
+        --o:admin_console.enable=false --o:logging.level=warning
+        --o:welcome.enable=false
+    cap_add: [MKNOD]
+    # No healthcheck: the image has no curl or wget. compose/up.sh waits for discovery through
+    # the edge instead, the same way for either backend.
+    networks:
+      stack:
+        aliases: [office-backend]
+
+  wordcraft:
+    profiles: [wordcraft]
+    build:
+      context: ..
+    environment:
+      PUBLIC_URL: http://office.localhost:8080
+      ALLOWED_WOPI_HOSTS: http://nextcloud.localhost:8080
+      FRAME_ANCESTORS: http://nextcloud.localhost:8080
+      RELAY_SECRET: relay-secret-test-only-0123456789
+      SESSION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      PROOF_KEY_FILE: /run/secrets/proof-key.pem
+      DATA_DIR: /data
+      # Headless test browsers have no WebGPU.
+      FORCE_WEBGL: "1"
+    volumes:
+      - ./secrets/proof-key.pem:/run/secrets/proof-key.pem:ro
+      - wordcraft-data:/data
+    # Each check starts a Node process inside the container, which docker stats counts: check often
+    # while starting, then rarely, so the footprint benchmark measures the shim and not its probe.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:9980/hosting/discovery').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      start_period: 120s
+      start_interval: 2s
+      interval: 300s
+      retries: 3
+    networks:
+      stack:
+        aliases: [office-backend]
+
+networks:
+  stack:
+    ipam:
+      config:
+        - subnet: 172.31.240.0/24
+
+volumes:
+  wordcraft-data:

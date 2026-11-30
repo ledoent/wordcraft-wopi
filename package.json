@@ -1,0 +1,44 @@
+{
+  "name": "wordcraft-wopi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A WOPI client that lets Nextcloud's richdocuments app open documents in WordCraft instead of Collabora Online",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@9.15.1",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "fetch-editor": "node scripts/fetch-editor.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "compose:up": "bash compose/up.sh",
+    "compose:down": "docker compose -f compose/compose.yaml --profile collabora --profile wordcraft down -v",
+    "test:e2e:compose": "bash compose/e2e.sh"
+  },
+  "dependencies": {
+    "@fastify/formbody": "9.0.2",
+    "@fastify/static": "10.1.11",
+    "craft-collab-embed": "github:ledoent/craft-collab-embed#5bdf19837a6a3a3cbbb98180ec4a2ee06e946337",
+    "fastify": "5.12.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.6",
+    "@xmldom/xmldom": "0.9.12",
+    "esbuild": "0.28.2",
+    "eslint": "10.15.0",
+    "jszip": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.73.0",
+    "vitest": "5.1.0",
+    "xpath": "0.0.36"
+  }
+}

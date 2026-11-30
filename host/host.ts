@@ -98,6 +98,8 @@ async function run(): Promise<void> {
   const editing = collab && cfg.role === 'edit';
   let currentRev = 0;
   let persistedRev = 0;
+  /** Edits this editor made that the relay hasn't confirmed yet (not in `currentRev`). */
+  let pending = 0;
   let loaded = false;
 
   const reopen = () => location.replace(`/browser/wc/reopen/${encodeURIComponent(sid)}`);
@@ -186,10 +188,18 @@ async function run(): Promise<void> {
     ]);
   }
 
+  /** Wait (up to `ms`) until the relay has confirmed this editor's own edits. Until then they are
+   * not in `currentRev`, and a save decided on revisions alone would leave them out. */
+  async function settled(ms = 10_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (pending > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  }
+
   /** Save what the editor shows now, in the file's own format. */
   async function saveNow(reason: string, force = false): Promise<boolean> {
     if (!editing || !loaded) return true;
-    if (!force && currentRev <= persistedRev) return true;
+    await settled();
+    if (!force && pending === 0 && currentRev <= persistedRev) return true;
     const { blob, name } = await editor.getDocument(cfg.ext as 'docx' | 'odt');
     const bytes = await blob.arrayBuffer();
     return upload({ bytes, name: name.endsWith(`.${cfg.ext}`) ? name : cfg.baseFileName!, saveAs: false }, currentRev, { reason, force });
@@ -242,10 +252,11 @@ async function run(): Promise<void> {
   editor.addEventListener('collab', (event) => {
     const d = (event as CustomEvent<{ connected: boolean; pending: number; rev: number | null; people: number }>).detail;
     if (d.rev !== null) currentRev = d.rev;
+    pending = d.pending;
     $('wc-people').textContent = d.people > 1 ? `${d.people} people editing` : '';
     if (!d.connected && loaded) say('Reconnecting…');
     if (d.rev !== null && !loaded) documentLoaded();
-    if (loaded && currentRev > persistedRev) post('Doc_ModifiedStatus', { Modified: true });
+    if (loaded && (currentRev > persistedRev || pending > 0)) post('Doc_ModifiedStatus', { Modified: true });
   });
 
   function documentLoaded(): void {

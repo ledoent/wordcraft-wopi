@@ -13,6 +13,8 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from odf.opendocument import OpenDocumentText
 from odf.style import ParagraphProperties, Style, TableColumnProperties, TextProperties
@@ -103,7 +105,32 @@ for section in range(1, 6):
         para.paragraph_format.space_after = Pt(8)
 d.save(out / "long.docx")
 
-# 6. OpenDocument text: heading, emphasis, list, table
+
+def revision(kind: str, rid: int, text: str):
+    """A tracked insertion (w:ins) or deletion (w:del) of one run, as a reviewer left it."""
+    change = OxmlElement(f"w:{kind}")
+    change.set(qn("w:id"), str(rid))
+    change.set(qn("w:author"), "Eddie Editor")
+    change.set(qn("w:date"), "2026-11-02T09:00:00Z")
+    run = OxmlElement("w:r")
+    t = OxmlElement("w:delText" if kind == "del" else "w:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    run.append(t)
+    change.append(run)
+    return change
+
+
+# 6. Tracked changes, left unaccepted: one deletion and one insertion
+d = Document()
+p = d.add_paragraph("The meeting is on ")
+p._p.append(revision("del", 1, "Monday"))
+p._p.append(revision("ins", 2, "Tuesday"))
+p.add_run(" at ten.")
+d.add_paragraph("Nothing changed in this paragraph.")
+d.save(out / "tracked-changes.docx")
+
+# 7. OpenDocument text: heading, emphasis, list, table
 doc = OpenDocumentText()
 bold = Style(name="Bold", family="text")
 bold.addElement(TextProperties(fontweight="bold"))

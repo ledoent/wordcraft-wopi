@@ -38,4 +38,9 @@ describe('report.mjs', () => {
     expect(row('| One editor | Received over')).toBe('| One editor | Received over the scenario (median per tab) | 6.2 MiB | 16 MiB |');
     expect(row('| Five documents | Open time')).toBe('| Five documents | Open time (median) | – | – |');
   });
+
+  it('shows each structure count, in bold where a round trip changed it', () => {
+    expect(row('| a.docx | collabora |')).toBe('| a.docx | collabora | yes | yes | 3 | 1 | 0 | 0 | 0 | 0 | 2 | 1 | 0.07% |');
+    expect(row('| a.docx | wordcraft |')).toBe('| a.docx | wordcraft | yes | **no** | 3 | 1 | 0 | 0 | 0 | 0 | **2 → 0** | 1 | 0.98% |');
+  });
 });

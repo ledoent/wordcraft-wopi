@@ -39,18 +39,18 @@ for (const [key, label] of [['oneEditor', 'One editor'], ['fiveEditorsOneDoc', '
   for (const [measure, show] of measures) lines.push(`| ${label} | ${measure} | ${show(bench.collabora?.scenarios?.[key])} | ${show(bench.wordcraft?.scenarios?.[key])} |`);
 }
 lines.push('', '## Round-trip fidelity', '');
-lines.push('| Document | Backend | Format kept | Text identical | Paragraphs | Headings | List items | Tables | Pictures | Comments | Bold runs | Page 1 pixels changed |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+lines.push('| Document | Backend | Format kept | Text identical | Paragraphs | Headings | List items | Tables | Pictures | Comments | Tracked changes | Bold runs | Page 1 pixels changed |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 const files = new Set(backends.flatMap((b) => Object.keys(fidelity[b]?.files ?? {})));
 for (const file of [...files].sort()) {
   for (const b of backends) {
     const r = fidelity[b]?.files?.[file];
     if (!r) {
-      lines.push(`| ${file} | ${b} | – | – | | | | | | | | |`);
+      lines.push(`| ${file} | ${b} | – | – | | | | | | | | | |`);
       continue;
     }
-    const pair = (k) => (r.before[k] === r.after[k] ? `${r.after[k]}` : `**${r.before[k]} → ${r.after[k]}**`);
+    const pair = (k) => (r.before[k] === r.after[k] ? fmt(r.after[k]) : `**${fmt(r.before[k])} → ${fmt(r.after[k])}**`);
     const px = render?.[file]?.[b];
-    lines.push(`| ${file} | ${b} | ${r.formatKept ? 'yes' : '**no**'} | ${r.textIdentical ? 'yes' : '**no**'} | ${pair('paragraphs')} | ${pair('headings')} | ${pair('listItems')} | ${pair('tables')} | ${pair('pictures')} | ${pair('comments')} | ${pair('boldRuns')} | ${px?.error ? px.error : fmt(px?.changedPct, '%')} |`);
+    lines.push(`| ${file} | ${b} | ${r.formatKept ? 'yes' : '**no**'} | ${r.textIdentical ? 'yes' : '**no**'} | ${pair('paragraphs')} | ${pair('headings')} | ${pair('listItems')} | ${pair('tables')} | ${pair('pictures')} | ${pair('comments')} | ${pair('trackedChanges')} | ${pair('boldRuns')} | ${px?.error ? px.error : fmt(px?.changedPct, '%')} |`);
   }
 }
 lines.push('', 'Each round trip opens the document, types one word at the end and saves, so a few changed pixels are expected. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.');

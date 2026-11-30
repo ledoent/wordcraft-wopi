@@ -1,6 +1,6 @@
 // Two listeners, as the plan lays out:
 //   internal :9980  what Nextcloud calls (richdocuments' wopi_url): discovery, capabilities, metrics
-//                   (and, later, /cool/convert-to). Never routed by the public Ingress.
+//                   and /cool/convert-to. Never routed by the public Ingress.
 //   public   :9990  what browsers reach (richdocuments' public_wopi_url): the editor host page, the
 //                   editor's static files, the session API and the relay WebSocket.
 
@@ -9,10 +9,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import formbody from '@fastify/formbody';
+import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { createRelay, type Relay } from 'craft-collab-embed/relay/server.mjs';
 import { loadConfig, type Config } from './config.js';
+import { ConvertError, Converter } from './convert.js';
 import { EventHub } from './events.js';
 import { Office, OpenRefused, type SaveReason } from './office.js';
 import { capabilities, discoveryXml, hostPage, type HostConfig } from './pages.js';
@@ -39,6 +41,65 @@ function serverId(dataDir: string): string {
   const id = randomBytes(8).toString('hex');
   writeFileSync(file, id, { mode: 0o600 });
   return id;
+}
+
+/** A one-paragraph .docx, stored (uncompressed) so no zip library is needed: the converter's self-test. */
+function selfTestDocx(): Uint8Array {
+  const files: Array<[string, string]> = [
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>WordCraft self-test</w:t></w:r></w:p></w:body></w:document>'],
+  ];
+  return storedZip(files);
+}
+
+/** A zip with every entry stored (method 0). */
+function storedZip(files: Array<[string, string]>): Uint8Array {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (b: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const data = Buffer.from(text, 'utf8');
+    const n = Buffer.from(name, 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(n.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(n.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, n, data);
+    centrals.push(central, n);
+    offset += 30 + n.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, cd, end]));
 }
 
 /** sha256 CSP sources for the inline scripts and styles of the editor's index.html. */
@@ -73,12 +134,33 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
   });
   const office = new Office(state, wopi, relay, events, { relaySecret: config.relaySecret, dataDir: config.dataDir, roomGcMs: config.roomGcMs });
 
+  // ------------------------------------------------------------ conversion (internal only)
+  const converter = Converter.fromEnv();
+  await converter.selfTest(selfTestDocx());
+  internal.log.info({ available: converter.available }, 'convert-to');
+  await internal.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
+  // richdocuments: POST {wopi_url}/cool/convert-to/{ext}, one file part (lib/Service/RemoteService.php).
+  const convertRoute = async (req: import('fastify').FastifyRequest, reply: FastifyReply, format: string) => {
+    try {
+      if (!converter.available) throw new ConvertError(501, 'Conversion is not available');
+      const part = await req.file();
+      if (!part) throw new ConvertError(400, 'Send the document as a multipart file');
+      const bytes = await part.toBuffer();
+      const out = await converter.convert(bytes, part.filename || 'document.docx', format);
+      return reply.type(converter.contentType(format)).send(out);
+    } catch (e) {
+      const status = e instanceof ConvertError ? e.status : 500;
+      if (status >= 500) req.log.warn({ err: e }, 'convert-to failed');
+      return reply.code(status).send({ error: (e as Error).message });
+    }
+  };
+  internal.post('/cool/convert-to/:format', (req, reply) => convertRoute(req, reply, String((req.params as { format: string }).format).toLowerCase()));
+
   // ------------------------------------------------------------ discovery (both listeners)
   const discovery = discoveryXml(config.publicUrl, proof.discoveryAttributes());
-  const caps = capabilities(VERSION, id, false);
   for (const app of [internal, pub]) {
     app.get('/hosting/discovery', async (_req, reply) => reply.type('text/xml; charset=utf-8').header('Cache-Control', 'no-cache').send(discovery));
-    app.get('/hosting/capabilities', async (_req, reply) => reply.header('Cache-Control', 'no-cache').send(caps));
+    app.get('/hosting/capabilities', async (_req, reply) => reply.header('Cache-Control', 'no-cache').send(capabilities(VERSION, id, converter.available)));
     app.get('/healthz', async () => ({ ok: true }));
   }
   internal.get('/metrics', async (_req, reply) => {

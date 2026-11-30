@@ -23,7 +23,7 @@ Nextcloud page ─form POST─▶ :9990 /browser/wc/edit        host page (this 
 host page ⇄ Nextcloud   richdocuments' postMessage protocol (Frame_Ready, Document_Loaded, UI_Close…)
 host page ⇄ server      /api/session/:sid/{contents,token,save,events}; wss /relay
 server ─WOPI, proof-signed─▶ Nextcloud /apps/richdocuments/wopi/files/{id}
-Nextcloud ─▶ :9980      /hosting/discovery, /hosting/capabilities (internal only)
+Nextcloud ─▶ :9980      /hosting/discovery, /hosting/capabilities, /cool/convert-to (internal only)
 ```
 
 - **Two listeners.** `:9980` is for Nextcloud (`richdocuments`' `wopi_url`) and never goes through the public
@@ -70,6 +70,7 @@ Or use the container: `docker build -t wordcraft-wopi .`
 | `PROOF_KEY_FILE` | RSA private key (PEM) used to sign every WOPI request; mount it from a Secret. `PROOF_KEY_OLD_FILE` holds the previous key during a rotation |
 | `DATA_DIR` | Rooms, sessions and saves waiting to be retried. **Holds whole documents**: put it on an encrypted volume |
 | `SAVE_IDLE_MS` / `SAVE_MAX_MS` | Autosave timing: after 1 s of quiet, at most 3 s after the first edit |
+| `WORDCRAFT_CLI` | Upstream WordCraft's command line, for thumbnails and PDF (`/cool/convert-to`). The image has it at the default, `/opt/wordcraft/wordcraft-cli` |
 
 Run **one replica** (`strategy: Recreate`). The relay keeps each document's live state in memory, so a rolling
 update would briefly run two relays on the same file. On SIGTERM the server flushes and stops.
@@ -92,7 +93,10 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
   hardcoded, so they open to a clear "not supported yet" message instead of an error.
 - **No secure view.** Watermarked or hide-download shares are refused: the editor has its own export and download
   paths and couldn't honour those settings.
-- **No previews.** `convert-to` is off, so Nextcloud shows file icons instead of thumbnails.
+- **Thumbnails come from a different WordCraft.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream
+  WordCraft's command line (`cli.lock.json`), because the co-editing fork doesn't publish one. Its layout can differ
+  slightly from the editor's. Conversion is advertised only if a self-test passes at start; without the CLI,
+  Nextcloud shows file icons instead.
 - **No locks.** Nothing is locked, because the pilot has no `files_lock` app.
 - **Closing a tab without ✕ can leave the last few edits unsaved for a while.** Edits made in the last second or
   two before the tab closed stay in the relay (on disk) until the next person opens the document. The internal

@@ -137,3 +137,16 @@ test('a spreadsheet: the shim says it can’t open it, cleanly', async ({ browse
   await expect(page.getByText("can't open .xlsx files yet")).toBeVisible({ timeout: 60_000 });
   await page.close();
 });
+
+test('Nextcloud draws a thumbnail through the backend\'s convert-to', async () => {
+  const name = `${unique('preview')}.docx`;
+  const id = await uploadToWorkshop(name, await makeDocx(['A page worth a thumbnail']));
+  const res = await eventually(
+    () => fetch(`${NC}/index.php/core/preview?fileId=${id}&x=256&y=256&a=1`, { headers: { Authorization: `Basic ${Buffer.from('owner:wordcraft-e2e-only').toString('base64')}` } }),
+    (r) => r.status === 200,
+    'a preview',
+    60_000,
+  );
+  expect(res.headers.get('content-type')).toMatch(/^image\//);
+  expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(500);
+});

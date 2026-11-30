@@ -17,11 +17,10 @@ import {
   workshopFile,
 } from './nextcloud.js';
 
-test.describe.configure({ mode: 'serial' });
-
 test('richdocuments sees the backend: discovery, capabilities and a working connection', async () => {
   const caps = await (await fetch('http://office.localhost:8080/hosting/capabilities')).json();
-  expect(caps.productName).toBe(BACKEND === 'wordcraft' ? 'WordCraft' : expect.any(String));
+  if (BACKEND === 'wordcraft') expect(caps.productName).toBe('WordCraft');
+  else expect(caps.productName).toMatch(/Collabora/);
 });
 
 test('open, type, save, reopen', async ({ browser }) => {

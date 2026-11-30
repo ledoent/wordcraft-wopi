@@ -1,0 +1,61 @@
+# Phase 3 gate: does upstream wordcraft-cli convert and render headless in the runtime image?
+name: convert-spike
+
+on:
+  pull_request:
+    paths: [cli.lock.json, .github/workflows/convert-spike.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - name: Make sample documents
+        run: |
+          mkdir -p spike
+          node --input-type=module -e "
+            import JSZip from 'jszip'; import { writeFileSync } from 'node:fs';
+            const z = new JSZip();
+            z.file('[Content_Types].xml', '<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>');
+            z.file('_rels/.rels', '<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>');
+            z.file('word/document.xml', '<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Spike: hello from a headless converter</w:t></w:r></w:p></w:body></w:document>');
+            writeFileSync('spike/sample.docx', await z.generateAsync({ type: 'nodebuffer' }));
+          "
+      - name: Download the CLI and check its checksum
+        run: |
+          url=$(node -p "require('./cli.lock.json').assets.amd64.url")
+          sum=$(node -p "require('./cli.lock.json').assets.amd64.sha256")
+          curl -fsSL "$url" -o spike/wordcraft.tar.gz
+          echo "$sum  spike/wordcraft.tar.gz" | sha256sum -c -
+          mkdir -p spike/x && tar -xzf spike/wordcraft.tar.gz -C spike/x
+          find spike/x -maxdepth 3 -type f -name 'wordcraft*' -printf '%p %s\n'
+      - name: Run it in the slim runtime image, no display
+        run: |
+          docker run --rm -v "$PWD/spike:/spike" -w /spike \
+            docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 \
+            bash -c '
+              set -x
+              cli=$(find /spike/x -type f -name wordcraft-cli | head -1)
+              echo "cli: $cli"
+              ldd "$cli" | grep -E "not found|wayland|X11|xkb|GL" || true
+              "$cli" --help | head -60 || true
+              "$cli" convert sample.docx out.pdf; echo "convert pdf exit $?"
+              "$cli" render sample.docx out.png; echo "render png exit $?"
+              "$cli" text sample.docx; echo "text exit $?"
+              ls -la out.* || true
+              /usr/bin/time -v "$cli" render sample.docx out2.png 2>&1 | grep -E "Maximum resident|Elapsed" || true
+            '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: convert-spike
+          path: spike/out*
+          retention-days: 7

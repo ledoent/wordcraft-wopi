@@ -1,0 +1,15 @@
+# One entry point on :8080 for both sites, like the pilot's Traefik. OFFICE_UPSTREAM is
+# collabora:9980 (the baseline) or wordcraft:9990 (the shim's public listener; its internal
+# listener, :9980, is never routed here).
+{
+	auto_https off
+	admin off
+}
+
+http://nextcloud.localhost:8080 {
+	reverse_proxy nextcloud:80
+}
+
+http://office.localhost:8080 {
+	reverse_proxy {$OFFICE_UPSTREAM}
+}

@@ -64,6 +64,15 @@ export type SaveResult =
   | { status: 'retrying'; message: string }
   | { status: 'refused'; message: string };
 
+/** An access token's expiry as epoch ms. richdocuments sends epoch ms (token_ttl × 1000); epoch
+ * seconds and plain durations are accepted too rather than read as a date in 1970. */
+export function tokenExpiry(ttl: number, now: number): number {
+  if (!Number.isFinite(ttl) || ttl <= 0) return now + DEFAULT_TOKEN_TTL_MS;
+  if (ttl > 1e12) return ttl;
+  if (ttl > 1e9) return ttl * 1000;
+  return now + ttl;
+}
+
 /** Sessions created this recently may be about to join their room, so it isn't empty yet. */
 const JOINING_MS = 90_000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 3600_000;
@@ -108,7 +117,7 @@ export class Office {
     }
     const isVersion = src.version !== '0';
     const role: Role = info.UserCanWrite && !req.readonly && !isVersion ? 'edit' : 'view';
-    const tokenTtl = req.accessTokenTtl > 0 ? req.accessTokenTtl : this.now() + DEFAULT_TOKEN_TTL_MS;
+    const tokenTtl = tokenExpiry(req.accessTokenTtl, this.now());
 
     // New documents: Nextcloud names the template to start from; copy it in first (as coolwsd does).
     if (info.TemplateSource && role === 'edit') {
@@ -260,7 +269,7 @@ export class Office {
     const s = this.session(sid);
     if (!/^[A-Za-z0-9]{8,128}$/.test(token)) throw new WopiError(400, 'Not an access token');
     s.token = token;
-    s.tokenTtl = ttl > 0 ? ttl : this.now() + DEFAULT_TOKEN_TTL_MS;
+    s.tokenTtl = tokenExpiry(ttl, this.now());
     this.state.changed();
   }
 

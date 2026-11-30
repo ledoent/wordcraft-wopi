@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { verifyToken } from 'craft-collab-embed/relay/token.mjs';
 import type { RelayRoomInfo } from 'craft-collab-embed/relay/server.mjs';
 import { EventHub, type HostEvent } from '../../src/events.js';
-import { Office, OpenRefused, type RelayLike, type WopiLike } from '../../src/office.js';
+import { Office, OpenRefused, tokenExpiry, type RelayLike, type WopiLike } from '../../src/office.js';
 import { State } from '../../src/state.js';
 import { parseWopiSrc, type FileInfo, type PutOptions, type PutResult } from '../../src/wopi-client.js';
 import { docx, odt } from './fixtures.js';
@@ -290,5 +290,15 @@ describe('saving', () => {
     expect(again.files.get('ocx:42')!.persistedRev).toBe(3);
     const wrongKey = new State(dir, Buffer.alloc(32, 8));
     expect(wrongKey.sessions.size).toBe(0);
+  });
+});
+
+describe('token expiry', () => {
+  it('reads epoch ms, epoch seconds and durations, never a date in 1970', () => {
+    const now = Date.parse('2026-11-30T10:00:00Z');
+    expect(tokenExpiry(now + 5000, now)).toBe(now + 5000);
+    expect(tokenExpiry(Math.floor(now / 1000) + 3600, now)).toBe(Math.floor(now / 1000) * 1000 + 3_600_000);
+    expect(tokenExpiry(36_000_000, now)).toBe(now + 36_000_000);
+    expect(tokenExpiry(0, now)).toBeGreaterThan(now);
   });
 });

@@ -64,11 +64,12 @@ export async function signedIn(browser: Browser, user: string): Promise<Page> {
 /** Open a Workshop file in Nextcloud Office and wait until the office frame says it loaded. */
 export async function openInOffice(page: Page, fileId: string): Promise<void> {
   await page.goto(`${NC}/apps/files/files/${fileId}?dir=/Workshop&openfile=true`);
-  await page.locator('iframe.office-viewer__iframe').waitFor({ timeout: 90_000 });
+  // Generous: several browsers rendering in software on a CI runner share four cores.
+  await page.locator('iframe.office-viewer__iframe').waitFor({ timeout: 240_000 });
   await page.waitForFunction(
     () => (window as unknown as { __nc: Array<{ MessageId: string; Values?: { Status?: string } }> }).__nc.some((m) => m.MessageId === 'App_LoadingStatus' && m.Values?.Status === 'Document_Loaded'),
     undefined,
-    { timeout: 120_000 },
+    { timeout: 240_000 },
   );
   await expect(page.locator('.office-viewer__loading-overlay')).toBeHidden({ timeout: 30_000 });
 }
@@ -79,7 +80,9 @@ export async function focusDocument(page: Page): Promise<void> {
   const box = (await page.locator('iframe.office-viewer__iframe').boundingBox())!;
   // Dismiss anything a first open shows over the document (Collabora's "what's new" slides).
   await page.keyboard.press('Escape');
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.5);
+  // Low on the page: below a short document's content, so the click places a caret instead of
+  // selecting a picture or table under the pointer.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.8);
   await page.keyboard.press('Control+End');
 }
 

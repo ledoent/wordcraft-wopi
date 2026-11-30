@@ -19,7 +19,8 @@
     "test": "vitest run",
     "compose:up": "bash compose/up.sh",
     "compose:down": "docker compose -f compose/compose.yaml --profile collabora --profile wordcraft down -v",
-    "test:e2e:compose": "bash compose/e2e.sh"
+    "test:e2e:compose": "bash compose/e2e.sh",
+    "bench": "playwright test -c playwright.bench.config.ts"
   },
   "dependencies": {
     "@fastify/formbody": "9.0.2",
@@ -36,6 +37,8 @@
     "esbuild": "0.28.2",
     "eslint": "10.15.0",
     "jszip": "3.10.2",
+    "pixelmatch": "8.0.0",
+    "pngjs": "7.0.0",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",

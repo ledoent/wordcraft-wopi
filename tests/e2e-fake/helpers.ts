@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { expect, type Page } from '@playwright/test';
+import { documentText } from '../bench/structure.js';
 
 export const NC = 'http://127.0.0.1:9800';
 export const OFFICE = 'http://localhost:9990';
@@ -17,18 +18,8 @@ export async function makeDocx(lines: string[]): Promise<Buffer> {
   return Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
 }
 
-/** The text of a .docx or .odt (every w:t / text:p run, in order). */
-export async function documentText(bytes: Buffer): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const docx = zip.file('word/document.xml');
-  if (docx) {
-    const xml = await docx.async('string');
-    return [...xml.matchAll(/<w:p[ >][\s\S]*?<\/w:p>/g)].map((p) => [...p[0].matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((t) => t[1]).join('')).join('\n');
-  }
-  const odt = zip.file('content.xml');
-  if (odt) return (await odt.async('string')).replace(/<text:(p|h)[^>]*>/g, '\n').replace(/<[^>]+>/g, '');
-  throw new Error('not a docx or odt');
-}
+// The body text of a .docx or .odt, one line per paragraph: the bench's reader, so both agree.
+export { documentText };
 
 export async function upload(name: string, bytes: Buffer): Promise<string> {
   const res = await fetch(`${NC}/test/files`, { method: 'POST', body: JSON.stringify({ name, base64: bytes.toString('base64') }) });

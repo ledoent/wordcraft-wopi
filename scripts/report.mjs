@@ -23,11 +23,11 @@ for (const [key, label] of [['idle', 'Idle'], ['oneEditor', 'One editor'], ['fiv
 }
 lines.push('', `Image size: Collabora ${fmt(bench.collabora?.imageMiB, ' MiB')}, WordCraft ${fmt(bench.wordcraft?.imageMiB, ' MiB')}.`, '');
 lines.push('## Browser side', '');
-lines.push('| Scenario | Collabora open (median) | WordCraft open (median) | Collabora download per open | WordCraft download per open | Collabora browser memory added | WordCraft browser memory added |', '| --- | --- | --- | --- | --- | --- | --- |');
+lines.push('| Scenario | Collabora open (median) | WordCraft open (median) | Collabora failed opens | WordCraft failed opens | Collabora download per open | WordCraft download per open | Collabora browser memory added | WordCraft browser memory added |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const [key, label] of [['oneEditor', 'One editor'], ['fiveEditorsOneDoc', 'Five editors, one document'], ['fiveDocs', 'Five documents']]) {
   const c = bench.collabora?.scenarios?.[key];
   const w = bench.wordcraft?.scenarios?.[key];
-  lines.push(`| ${label} | ${fmt(median(c?.loadMs), ' ms')} | ${fmt(median(w?.loadMs), ' ms')} | ${fmt(median(c?.transferMiB), ' MiB')} | ${fmt(median(w?.transferMiB), ' MiB')} | ${fmt(c?.browserRssMiB?.added, ' MiB')} | ${fmt(w?.browserRssMiB?.added, ' MiB')} |`);
+  lines.push(`| ${label} | ${fmt(median(c?.loadMs), ' ms')} | ${fmt(median(w?.loadMs), ' ms')} | ${fmt(c?.failedOpens)} | ${fmt(w?.failedOpens)} | ${fmt(median(c?.transferMiB), ' MiB')} | ${fmt(median(w?.transferMiB), ' MiB')} | ${fmt(c?.browserRssMiB?.added, ' MiB')} | ${fmt(w?.browserRssMiB?.added, ' MiB')} |`);
 }
 lines.push('', '## Round-trip fidelity', '');
 lines.push('| Document | Backend | Format kept | Text identical | Paragraphs | Headings | List items | Tables | Pictures | Comments | Bold runs | Page 1 pixels changed |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');

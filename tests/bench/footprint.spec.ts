@@ -68,10 +68,11 @@ function browserRssMiB(): number | null {
 }
 
 /** Open the file for each user, typing a little in each; returns load times and bytes downloaded. */
-async function openAll(browser: Browser, users: string[], fileIds: string[]): Promise<{ pages: Page[]; loadMs: number[]; transferMiB: number[] }> {
+async function openAll(browser: Browser, users: string[], fileIds: string[]): Promise<{ pages: Page[]; loadMs: number[]; transferMiB: number[]; failedOpens: number }> {
   const pages: Page[] = [];
   const loadMs: number[] = [];
   const transferMiB: number[] = [];
+  let failedOpens = 0;
   for (const [i, user] of users.entries()) {
     const page = await signedIn(browser, user);
     let bytes = 0;
@@ -83,7 +84,15 @@ async function openAll(browser: Browser, users: string[], fileIds: string[]): Pr
         .catch(() => {});
     });
     const t0 = Date.now();
-    await openInOffice(page, fileIds[i % fileIds.length]!);
+    try {
+      await openInOffice(page, fileIds[i % fileIds.length]!);
+    } catch (e) {
+      // A document that never opens (richdocuments' own timeout, say) is a result, not an abort.
+      console.warn(`${user}: open failed: ${(e as Error).message.split('\n')[0]}`);
+      failedOpens++;
+      await page.context().close();
+      continue;
+    }
     loadMs.push(Date.now() - t0);
     await page.waitForTimeout(1000);
     transferMiB.push(round(bytes / 1048576));
@@ -93,7 +102,7 @@ async function openAll(browser: Browser, users: string[], fileIds: string[]): Pr
     await focusDocument(page);
     await page.keyboard.type(` footprint-${i} `.repeat(4), { delay: 15 });
   }
-  return { pages, loadMs, transferMiB };
+  return { pages, loadMs, transferMiB, failedOpens };
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -118,9 +127,9 @@ test('one editor', async ({ browser }) => {
   const id = await uploadToWorkshop(`${unique('fp1')}.docx`, await makeDocx(['One editor']));
   const rssBefore = browserRssMiB();
   const s = sampler();
-  const { pages, loadMs, transferMiB } = await openAll(browser, ['owner'], [id]);
-  await pages[0]!.waitForTimeout(15_000);
-  results.oneEditor = { ...summary(s.stop()), loadMs, transferMiB, browserRssMiB: rssDelta(rssBefore) };
+  const { pages, loadMs, transferMiB, failedOpens } = await openAll(browser, ['owner'], [id]);
+  await (pages[0] ?? null)?.waitForTimeout(15_000);
+  results.oneEditor = { ...summary(s.stop()), loadMs, transferMiB, failedOpens, browserRssMiB: rssDelta(rssBefore) };
   for (const p of pages) await p.context().close();
 });
 
@@ -128,9 +137,9 @@ test('five editors, one document', async ({ browser }) => {
   const id = await uploadToWorkshop(`${unique('fp5')}.docx`, await makeDocx(['Five editors']));
   const rssBefore = browserRssMiB();
   const s = sampler();
-  const { pages, loadMs, transferMiB } = await openAll(browser, ['editor1', 'editor2', 'editor3', 'editor4', 'editor5'], [id]);
-  await pages[0]!.waitForTimeout(15_000);
-  results.fiveEditorsOneDoc = { ...summary(s.stop()), loadMs, transferMiB, browserRssMiB: rssDelta(rssBefore) };
+  const { pages, loadMs, transferMiB, failedOpens } = await openAll(browser, ['editor1', 'editor2', 'editor3', 'editor4', 'editor5'], [id]);
+  await (pages[0] ?? null)?.waitForTimeout(15_000);
+  results.fiveEditorsOneDoc = { ...summary(s.stop()), loadMs, transferMiB, failedOpens, browserRssMiB: rssDelta(rssBefore) };
   for (const p of pages) await p.context().close();
 });
 
@@ -139,9 +148,9 @@ test('five documents', async ({ browser }) => {
   for (let i = 0; i < 5; i++) ids.push(await uploadToWorkshop(`${unique(`fpd${i}`)}.docx`, await makeDocx([`Document ${i}`])));
   const rssBefore = browserRssMiB();
   const s = sampler();
-  const { pages, loadMs, transferMiB } = await openAll(browser, ['editor1', 'editor2', 'editor3', 'editor4', 'editor5'], ids);
-  await pages[0]!.waitForTimeout(15_000);
-  results.fiveDocs = { ...summary(s.stop()), loadMs, transferMiB, browserRssMiB: rssDelta(rssBefore) };
+  const { pages, loadMs, transferMiB, failedOpens } = await openAll(browser, ['editor1', 'editor2', 'editor3', 'editor4', 'editor5'], ids);
+  await (pages[0] ?? null)?.waitForTimeout(15_000);
+  results.fiveDocs = { ...summary(s.stop()), loadMs, transferMiB, failedOpens, browserRssMiB: rssDelta(rssBefore) };
   for (const p of pages) await p.context().close();
 });
 

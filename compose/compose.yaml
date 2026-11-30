@@ -81,6 +81,7 @@ services:
       extra_params: >-
         --o:ssl.enable=false --o:ssl.termination=false --o:net.proto=IPv4
         --o:admin_console.enable=false --o:logging.level=warning
+        --o:welcome.enable=false
     cap_add: [MKNOD]
     # No healthcheck: the image has no curl or wget. compose/up.sh waits for discovery through
     # the edge instead, the same way for either backend.

@@ -77,6 +77,8 @@ export async function openInOffice(page: Page, fileId: string): Promise<void> {
 export async function focusDocument(page: Page): Promise<void> {
   await page.waitForTimeout(BACKEND === 'collabora' ? 4000 : 1500);
   const box = (await page.locator('iframe.office-viewer__iframe').boundingBox())!;
+  // Dismiss anything a first open shows over the document (Collabora's "what's new" slides).
+  await page.keyboard.press('Escape');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.5);
   await page.keyboard.press('Control+End');
 }

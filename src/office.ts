@@ -1,0 +1,478 @@
+// The shim's behaviour: opening a document (which room, which role), issuing relay join tokens,
+// saving to Nextcloud, conflicts, version restores and clean-up. HTTP lives in server.ts.
+//
+// The rules (each has a test in tests/unit/office.test.ts):
+// - Only the shim's record of what reached Nextcloud (`persistedRev`) counts as saved; the relay's
+//   own `savedRev` is advisory (the editor reports Saved before the upload finishes; the host page
+//   holds that message back until this module confirms the save).
+// - Saves for one file run one at a time; an older revision never overwrites a newer one; a save
+//   from a session of an old room generation is refused.
+// - A file changed outside the editor while its room is empty and fully saved starts a new room;
+//   with unsaved edits in the room, the next save conflicts and people choose.
+
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { issueToken } from 'craft-collab-embed/relay/token.mjs';
+import type { Relay } from 'craft-collab-embed/relay/server.mjs';
+import type { EventHub } from './events.js';
+import { EDITABLE_EXTENSIONS, extensionOf, sniffContainer } from './mimetypes.js';
+import type { FileState, Role, Session, State } from './state.js';
+import { WopiError, type FileInfo, type WopiClient, type WopiSource } from './wopi-client.js';
+
+export type RelayLike = Pick<Relay, 'inspect' | 'dropRoom' | 'closeAll' | 'kick'>;
+export type WopiLike = Pick<WopiClient, 'parse' | 'checkFileInfo' | 'getFile' | 'getTemplate' | 'putFile' | 'putRelativeFile'>;
+
+/** Why a document can't be opened here, said to the person in richdocuments' error box. */
+export class OpenRefused extends Error {}
+
+export interface OpenRequest {
+  wopiSrc: string;
+  accessToken: string;
+  /** access_token_ttl from the form: absolute expiry, epoch ms (0 or missing: unknown). */
+  accessTokenTtl: number;
+  lang: string;
+  readonly: boolean;
+  closeButton: boolean;
+}
+
+export interface OpenResult {
+  session: Session;
+  info: FileInfo;
+}
+
+export type SaveReason = 'autosave' | 'user' | 'close' | 'restore';
+
+export interface SaveRequest {
+  bytes: Uint8Array;
+  name: string;
+  saveAs: boolean;
+  /** The relay revision the bytes hold (the editor's, when it said). */
+  rev: number;
+  reason: SaveReason;
+  /** Overwrite a file that changed elsewhere (the person chose to). */
+  force: boolean;
+}
+
+export type SaveResult =
+  | { status: 'saved'; rev: number }
+  | { status: 'skipped'; rev: number }
+  | { status: 'saved-as'; name: string }
+  | { status: 'download' }
+  | { status: 'conflict' }
+  | { status: 'reload' }
+  | { status: 'retrying'; message: string }
+  | { status: 'refused'; message: string };
+
+/** Sessions created this recently may be about to join their room, so it isn't empty yet. */
+const JOINING_MS = 90_000;
+const DEFAULT_TOKEN_TTL_MS = 10 * 3600_000;
+const RETRY_EVERY_MS = 10_000;
+const RESTORE_WAIT_MS = 60_000;
+
+export class Office {
+  private retryTimer: NodeJS.Timeout | null = null;
+  private readonly pendingDir: string;
+
+  constructor(
+    private readonly state: State,
+    private readonly wopi: WopiLike,
+    private readonly relay: RelayLike,
+    private readonly events: EventHub,
+    private readonly opts: { relaySecret: string; dataDir: string; roomGcMs: number; now?: () => number },
+  ) {
+    this.pendingDir = join(opts.dataDir, 'pending');
+    mkdirSync(this.pendingDir, { recursive: true, mode: 0o700 });
+  }
+
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
+  }
+
+  /** The relay document id of a file's current room. */
+  static roomId(file: Pick<FileState, 'fileKey' | 'generation'>): string {
+    return `${file.fileKey}:g${file.generation}`;
+  }
+
+  // ---------------------------------------------------------------- opening
+
+  async open(req: OpenRequest): Promise<OpenResult> {
+    const src = this.wopi.parse(req.wopiSrc);
+    let info = await this.wopi.checkFileInfo(src, req.accessToken);
+    const ext = extensionOf(info.BaseFileName);
+    if (!Object.hasOwn(EDITABLE_EXTENSIONS, ext)) throw new OpenRefused(`WordCraft can't open .${ext || '?'} files yet.`);
+    if (info.WatermarkText || info.DisableExport || info.DisablePrint || info.DisableCopy || info.HideExportOption) {
+      // Secure view and hide-download shares: the editor has its own export and download paths
+      // and couldn't keep the promise those settings make.
+      throw new OpenRefused("This share doesn't allow downloads, and WordCraft can't enforce that. Ask the owner for a share that allows downloading.");
+    }
+    const isVersion = src.version !== '0';
+    const role: Role = info.UserCanWrite && !req.readonly && !isVersion ? 'edit' : 'view';
+    const tokenTtl = req.accessTokenTtl > 0 ? req.accessTokenTtl : this.now() + DEFAULT_TOKEN_TTL_MS;
+
+    // New documents: Nextcloud names the template to start from; copy it in first (as coolwsd does).
+    if (info.TemplateSource && role === 'edit') {
+      const bytes = await this.wopi.getTemplate(info.TemplateSource);
+      const put = await this.wopi.putFile(src, req.accessToken, bytes, { isModifiedByUser: false });
+      if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
+      info = await this.wopi.checkFileInfo(src, req.accessToken);
+    }
+
+    const session = await this.state.withFile(src.fileKey, async () => {
+      const file = this.state.file(src.fileKey, src.url);
+      file.wopiSrc = src.url;
+      file.lastActivity = this.now();
+      await this.waitForRestore(file);
+      const mode = isVersion ? 'standalone' : await this.chooseRoom(file, info, role);
+      const sid = randomBytes(24).toString('base64url');
+      const s: Session = {
+        sid,
+        wopiSrc: src.url,
+        fileKey: src.fileKey,
+        version: src.version,
+        token: req.accessToken,
+        tokenTtl,
+        role,
+        mode,
+        generation: file.generation,
+        // Guests get a new random UserId on every CheckFileInfo; one id per session keeps their
+        // relay identity stable across reconnects.
+        sub: info.IsAnonymousUser || !info.UserId ? `guest-${sid.slice(0, 12)}` : String(info.UserId),
+        name: String(info.UserFriendlyName || 'Guest').slice(0, 200),
+        lang: req.lang,
+        baseFileName: info.BaseFileName,
+        ext,
+        postMessageOrigin: String(info.PostMessageOrigin || src.origin),
+        closeButton: req.closeButton,
+        createdAt: this.now(),
+        lastSeen: this.now(),
+      };
+      this.state.sessions.set(sid, s);
+      this.state.changed();
+      return s;
+    });
+    return { session, info };
+  }
+
+  /** Which room a new session uses, and whether a viewer goes standalone. Runs under the file lock. */
+  private async chooseRoom(file: FileState, info: FileInfo, role: Role): Promise<'collab' | 'standalone'> {
+    const room = await this.relay.inspect('docs', Office.roomId(file));
+    const joining = this.state.sessionsOf(file.fileKey).filter((s) => s.generation === file.generation && s.mode === 'collab' && this.now() - s.createdAt < JOINING_MS);
+    const occupied = (room?.people.length ?? 0) + joining.length > 0;
+    const mtime = info.LastModifiedTime ?? null;
+    const changedOutside = file.baseMtime !== null && mtime !== null && mtime !== file.baseMtime;
+
+    if (role === 'view') {
+      // Nobody editing: the file itself is the truth, and a viewer can't open a room anyway (only
+      // an editor may load the document into one).
+      return room?.hasSnapshot && (room.people.length > 0 || joining.length > 0) ? 'collab' : 'standalone';
+    }
+
+    if (!room || !room.hasSnapshot) {
+      if (!occupied) {
+        // This session will load the file into a new room: it is the room's starting point.
+        file.baseMtime = mtime;
+        file.persistedRev = 0;
+        file.conflict = false;
+        this.state.changed();
+      }
+      return 'collab';
+    }
+    if (!occupied && changedOutside) {
+      if (room.rev <= file.persistedRev) {
+        // Everything in the room is in Nextcloud and the file has moved on: start afresh from it.
+        await this.newGeneration(file, 'changed-outside');
+        file.baseMtime = mtime;
+        this.state.changed();
+      }
+      // Otherwise the room holds edits Nextcloud doesn't have: keep them; the first save
+      // conflicts and the people in the room decide.
+    }
+    return 'collab';
+  }
+
+  /** Drop the current room and move the file to a new one. Under the file lock. */
+  private async newGeneration(file: FileState, reason: string): Promise<void> {
+    const id = Office.roomId(file);
+    this.relay.closeAll('docs', id);
+    const dropped = await this.relay.dropRoom('docs', id);
+    if (!dropped) console.warn(`office: room ${id} still had people when dropped (${reason}); moving on`);
+    file.generation += 1;
+    file.persistedRev = 0;
+    file.baseMtime = null;
+    file.conflict = false;
+    this.removePending(file.fileKey);
+    this.state.changed();
+    for (const s of this.state.sessionsOf(file.fileKey)) {
+      if (s.mode === 'collab' && s.generation < file.generation) this.events.send(s.sid, { type: 'reload', reason });
+    }
+  }
+
+  private async waitForRestore(file: FileState): Promise<void> {
+    const end = this.now() + RESTORE_WAIT_MS;
+    while (file.restoring && this.now() < end) await new Promise((r) => setTimeout(r, 250));
+  }
+
+  /** Open again for a session's page (after a reload event): same token, fresh decision. */
+  async reopen(sid: string): Promise<OpenResult> {
+    const old = this.session(sid);
+    const result = await this.open({
+      wopiSrc: old.version === '0' ? old.wopiSrc : old.wopiSrc,
+      accessToken: old.token,
+      accessTokenTtl: old.tokenTtl,
+      lang: old.lang,
+      readonly: old.role === 'view',
+      closeButton: old.closeButton,
+    });
+    this.state.sessions.delete(sid);
+    this.state.changed();
+    return result;
+  }
+
+  session(sid: string): Session {
+    const s = this.state.sessions.get(sid);
+    if (!s) throw new WopiError(404, 'No such session');
+    s.lastSeen = this.now();
+    return s;
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  async contents(sid: string): Promise<Uint8Array> {
+    const s = this.session(sid);
+    return this.wopi.getFile(this.wopi.parse(s.wopiSrc), s.token);
+  }
+
+  /** A relay join token for the session's room. */
+  joinToken(sid: string): { token: string } | { reload: true } {
+    const s = this.session(sid);
+    if (s.mode !== 'collab') throw new WopiError(400, 'This session is not co-editing');
+    const file = this.state.files.get(s.fileKey);
+    if (!file || file.generation !== s.generation) return { reload: true };
+    const nowS = Math.floor(this.now() / 1000);
+    const exp = Math.min(nowS + 12 * 3600, Math.floor(s.tokenTtl / 1000));
+    if (exp <= nowS) throw new WopiError(401, 'The access token expired');
+    return { token: issueToken(this.opts.relaySecret, { doc: Office.roomId({ fileKey: s.fileKey, generation: s.generation }), sub: s.sub, name: s.name, role: s.role, app: 'docs', exp }, nowS) };
+  }
+
+  /** Nextcloud gave the page a fresh access token. */
+  refreshToken(sid: string, token: string, ttl: number): void {
+    const s = this.session(sid);
+    if (!/^[A-Za-z0-9]{8,128}$/.test(token)) throw new WopiError(400, 'Not an access token');
+    s.token = token;
+    s.tokenTtl = ttl > 0 ? ttl : this.now() + DEFAULT_TOKEN_TTL_MS;
+    this.state.changed();
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  async save(sid: string, req: SaveRequest): Promise<SaveResult> {
+    const s = this.session(sid);
+    if (s.role !== 'edit' || s.version !== '0' || s.mode !== 'collab') return { status: 'refused', message: 'This session may not save' };
+    const ext = extensionOf(req.name);
+    if (req.saveAs) {
+      // Save As to a format that keeps everything: a new file beside this one.
+      if (!Object.hasOwn(EDITABLE_EXTENSIONS, ext) || sniffContainer(req.bytes) !== EDITABLE_EXTENSIONS[ext]) return { status: 'download' };
+      const put = await this.wopi.putRelativeFile(this.wopi.parse(s.wopiSrc), s.token, req.bytes, req.name);
+      if (put.status === 200 && put.name) return { status: 'saved-as', name: put.name };
+      return { status: 'download' };
+    }
+    // An export (PDF, Markdown…) or a copy in another format never replaces the file.
+    if (ext !== s.ext || sniffContainer(req.bytes) !== EDITABLE_EXTENSIONS[s.ext]) return { status: 'download' };
+
+    return this.state.withFile(s.fileKey, async () => {
+      const file = this.state.files.get(s.fileKey);
+      if (!file || file.generation !== s.generation) return { status: 'reload' } as const;
+      if (file.restoring) return { status: 'retrying', message: 'A version is being restored' } as const;
+      if (file.conflict && !req.force) return { status: 'conflict' } as const;
+      if (!req.force && req.rev <= file.persistedRev && req.rev > 0) return { status: 'skipped', rev: file.persistedRev } as const;
+      file.lastActivity = this.now();
+      return this.put(file, s, req);
+    });
+  }
+
+  /** PutFile with the session's token, else any live editor's. Under the file lock. */
+  private async put(file: FileState, s: Session, req: Pick<SaveRequest, 'bytes' | 'rev' | 'reason' | 'force'>): Promise<SaveResult> {
+    const candidates = [s, ...this.state.sessionsOf(file.fileKey).filter((o) => o !== s && o.role === 'edit' && o.version === '0' && o.generation === file.generation).sort((a, b) => b.lastSeen - a.lastSeen)].filter(
+      (c) => c.tokenTtl > this.now(),
+    );
+    let lastFailure = 'no editor with a valid access token';
+    for (const c of candidates) {
+      const result = await this.wopi.putFile(this.wopi.parse(c.wopiSrc), c.token, req.bytes, {
+        timestamp: req.force ? undefined : (file.baseMtime ?? undefined),
+        isModifiedByUser: true,
+        isAutosave: req.reason === 'autosave',
+        isExitSave: req.reason === 'close',
+      });
+      if (result.status === 200) {
+        file.persistedRev = Math.max(file.persistedRev, req.rev);
+        if (result.lastModifiedTime) file.baseMtime = result.lastModifiedTime;
+        const wasConflict = file.conflict;
+        file.conflict = false;
+        this.removePending(file.fileKey);
+        this.state.changed();
+        for (const o of this.state.sessionsOf(file.fileKey)) {
+          if (o.generation !== file.generation) continue;
+          this.events.send(o.sid, { type: 'saved', rev: file.persistedRev });
+          if (wasConflict) this.events.send(o.sid, { type: 'conflict-resolved' });
+        }
+        return { status: 'saved', rev: file.persistedRev };
+      }
+      if (result.status === 409 && result.conflict) {
+        file.conflict = true;
+        this.state.changed();
+        for (const o of this.state.sessionsOf(file.fileKey)) if (o.generation === file.generation) this.events.send(o.sid, { type: 'conflict' });
+        return { status: 'conflict' };
+      }
+      if (result.status === 401 || result.status === 403) {
+        // That token is spent (expired, revoked, or write access withdrawn): try another editor's.
+        c.tokenTtl = Math.min(c.tokenTtl, this.now());
+        this.events.send(c.sid, { type: 'token-expired' });
+        lastFailure = `HTTP ${result.status}`;
+        continue;
+      }
+      // 423 (locked) or a server error: keep the bytes and try again shortly.
+      lastFailure = `HTTP ${result.status}`;
+      break;
+    }
+    this.storePending(file, req);
+    const message = `The document couldn't be saved yet (${lastFailure}); retrying.`;
+    for (const o of this.state.sessionsOf(file.fileKey)) if (o.generation === file.generation) this.events.send(o.sid, { type: 'save-failed', message, retrying: true });
+    return { status: 'retrying', message };
+  }
+
+  // ---------------------------------------------------------------- failed saves, retried
+
+  private pendingPath(fileKey: string): string {
+    return join(this.pendingDir, createHash('sha256').update(fileKey).digest('hex').slice(0, 32));
+  }
+
+  private storePending(file: FileState, req: Pick<SaveRequest, 'bytes' | 'rev' | 'reason' | 'force'>): void {
+    const base = this.pendingPath(file.fileKey);
+    writeFileSync(`${base}.bin.tmp`, req.bytes, { mode: 0o600 });
+    renameSync(`${base}.bin.tmp`, `${base}.bin`);
+    writeFileSync(`${base}.json`, JSON.stringify({ fileKey: file.fileKey, generation: file.generation, rev: req.rev, force: req.force, at: this.now() }), { mode: 0o600 });
+    this.scheduleRetry();
+  }
+
+  private removePending(fileKey: string): void {
+    const base = this.pendingPath(fileKey);
+    rmSync(`${base}.bin`, { force: true });
+    rmSync(`${base}.json`, { force: true });
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.retryPending();
+    }, RETRY_EVERY_MS);
+    this.retryTimer.unref?.();
+  }
+
+  /** Try every stored failed save again (as the newest editor with a valid token). */
+  async retryPending(): Promise<void> {
+    let left = false;
+    for (const name of readdirSync(this.pendingDir).filter((n) => n.endsWith('.json'))) {
+      let meta: { fileKey: string; generation: number; rev: number; force: boolean };
+      try {
+        meta = JSON.parse(readFileSync(join(this.pendingDir, name), 'utf8'));
+      } catch {
+        continue;
+      }
+      await this.state.withFile(meta.fileKey, async () => {
+        const file = this.state.files.get(meta.fileKey);
+        if (!file || file.generation !== meta.generation || (meta.rev <= file.persistedRev && !meta.force)) return this.removePending(meta.fileKey);
+        const editor = this.state
+          .sessionsOf(file.fileKey)
+          .filter((s) => s.role === 'edit' && s.generation === file.generation && s.tokenTtl > this.now())
+          .sort((a, b) => b.lastSeen - a.lastSeen)[0];
+        if (!editor) {
+          left = true;
+          return;
+        }
+        const bytes = new Uint8Array(readFileSync(`${this.pendingPath(file.fileKey)}.bin`));
+        const result = await this.put(file, editor, { bytes, rev: meta.rev, reason: 'autosave', force: meta.force });
+        if (result.status !== 'saved') left = true;
+      });
+    }
+    if (left) this.scheduleRetry();
+  }
+
+  // ---------------------------------------------------------------- conflicts and restores
+
+  /** Someone chose how to settle a conflict: overwrite with the room's copy, or reload the file. */
+  async resolveConflict(sid: string, choice: 'overwrite' | 'reload'): Promise<void> {
+    const s = this.session(sid);
+    if (s.role !== 'edit') throw new WopiError(403, 'Only an editor can settle a conflict');
+    await this.state.withFile(s.fileKey, async () => {
+      const file = this.state.files.get(s.fileKey);
+      if (!file || file.generation !== s.generation) return;
+      if (choice === 'reload') await this.newGeneration(file, 'conflict-reload');
+      // Overwrite: the page saves next with `force`; until then the conflict stands.
+    });
+  }
+
+  /** The page flushed its edits and Nextcloud is about to restore a version: hold saves, and once
+   * the file changes, move everyone to a new room loaded from the restored file. */
+  async beginRestore(sid: string): Promise<void> {
+    const s = this.session(sid);
+    const file = this.state.files.get(s.fileKey);
+    if (!file) return;
+    const before = (await this.wopi.checkFileInfo(this.wopi.parse(s.wopiSrc), s.token)).LastModifiedTime;
+    file.restoring = true;
+    this.state.changed();
+    void this.awaitRestore(s, file, before);
+  }
+
+  private async awaitRestore(s: Session, file: FileState, before: string | undefined): Promise<void> {
+    const end = this.now() + RESTORE_WAIT_MS;
+    let changed = false;
+    while (this.now() < end) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const info = await this.wopi.checkFileInfo(this.wopi.parse(s.wopiSrc), s.token);
+        if (info.LastModifiedTime !== before) {
+          changed = true;
+          break;
+        }
+      } catch {}
+    }
+    await this.state.withFile(file.fileKey, async () => {
+      file.restoring = false;
+      if (changed) await this.newGeneration(file, 'version-restored');
+      else for (const o of this.state.sessionsOf(file.fileKey)) this.events.send(o.sid, { type: 'notice', message: "The version wasn't restored." });
+      this.state.changed();
+    });
+  }
+
+  // ---------------------------------------------------------------- housekeeping
+
+  /** Rooms with edits Nextcloud doesn't have and nobody in them (the last tab closed early). */
+  async roomsWithUnsavedOps(): Promise<number> {
+    let n = 0;
+    for (const file of this.state.files.values()) {
+      const room = await this.relay.inspect('docs', Office.roomId(file));
+      if (room && room.people.length === 0 && room.rev > file.persistedRev) n++;
+    }
+    return n;
+  }
+
+  /** Drop rooms that are empty, fully saved and idle; forget files with nothing left. */
+  async collectGarbage(): Promise<void> {
+    this.state.expire(this.now());
+    for (const file of [...this.state.files.values()]) {
+      if (this.now() - file.lastActivity < this.opts.roomGcMs) continue;
+      if (this.state.sessionsOf(file.fileKey).some((s) => this.now() - s.lastSeen < this.opts.roomGcMs)) continue;
+      await this.state.withFile(file.fileKey, async () => {
+        const room = await this.relay.inspect('docs', Office.roomId(file));
+        if (room && (room.people.length > 0 || room.rev > file.persistedRev)) return;
+        if (room && !(await this.relay.dropRoom('docs', Office.roomId(file)))) return;
+        this.state.files.delete(file.fileKey);
+        this.state.changed();
+      });
+    }
+  }
+}
+
+export type { WopiSource };

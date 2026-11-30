@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    name: typecheck, lint
+    name: typecheck, lint, unit
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,32 @@ jobs:
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
+      - run: pnpm test
+
+  browser:
+    name: browser (fake Nextcloud)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: editor-${{ hashFiles('editor.lock.json') }}
+      - run: pnpm fetch-editor && pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test -c playwright.fake.config.ts
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
 
   compose:
     name: compose E2E (${{ matrix.backend }})
@@ -31,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [collabora]
+        backend: [collabora, wordcraft]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

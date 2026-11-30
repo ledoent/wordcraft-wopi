@@ -1,0 +1,9 @@
+node_modules
+dist
+editor
+.cache
+data
+test-results
+playwright-report
+compose/secrets
+.git

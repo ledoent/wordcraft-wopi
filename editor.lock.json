@@ -1,0 +1,8 @@
+{
+  "comment": "The WordCraft web editor the shim serves: craft-collab-suite (Craft Docs with co-editing), a squashed import of WordCraft 0.12.0. Pinned by the checksum GitHub publishes for the asset and the release's SHA256SUMS.txt.",
+  "name": "wordcraft-web",
+  "version": "2.0.0",
+  "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/wordcraft-web-2.0.0.zip",
+  "sha256": "b994b308a8a28f67c2b71a5adc429e6fa4dfcf238b909e6c90140092ec2b5553",
+  "folder": "wordcraft-web-2.0.0"
+}

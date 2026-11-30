@@ -20,5 +20,11 @@ compose() { docker compose -f "$here/compose.yaml" --profile "$backend" "$@"; }
 other=$([ "$backend" = collabora ] && echo wordcraft || echo collabora)
 docker compose -f "$here/compose.yaml" --profile "$other" rm -sf "$other" >/dev/null 2>&1 || true
 compose up -d --build --wait --wait-timeout 600
+# The office backend is ready when the browser-facing name serves discovery.
+for i in $(seq 1 150); do
+  if curl -fsS -H 'Host: office.localhost:8080' http://127.0.0.1:8080/hosting/discovery 2>/dev/null | grep -q '<wopi-discovery'; then break; fi
+  [ "$i" = 150 ] && { echo "up: $backend never served discovery" >&2; compose logs --no-color --tail 200 "$backend" >&2; exit 1; }
+  sleep 2
+done
 compose exec -T nextcloud bash /opt/wordcraft-wopi/nextcloud-init.sh
 echo "up: $backend at http://nextcloud.localhost:8080 (office http://office.localhost:8080)"

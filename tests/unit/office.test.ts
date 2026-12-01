@@ -192,6 +192,23 @@ describe('opening', () => {
     expect(nc.gets).toBe(2);
   });
 
+  it('checks the file again for a page that asks for it too late to use the checked bytes', async () => {
+    const { session } = await open('a');
+    later(91_000);
+    nc.content = new TextEncoder().encode('replaced by something broken');
+    await expect(office.contents(session.sid)).rejects.toThrow(/damaged \(it isn't a \.docx file inside\)/);
+  });
+
+  it('won’t load a damaged file into the new room it starts when the file changed elsewhere', async () => {
+    const { session: a } = await open('a');
+    relay.set('ocx:42:g1', 4, 0);
+    await office.save(a.sid, { bytes: await docx('v4'), name: 'Plan.docx', saveAs: false, rev: 4, reason: 'autosave', force: false });
+    nc.content = new TextEncoder().encode('uploaded over it, broken');
+    nc.changeElsewhere();
+    later(120_000);
+    await expect(open('b')).rejects.toThrow(/damaged/);
+  });
+
   it('a file renamed into another editor’s format starts over in its rooms, once nothing is unsaved', async () => {
     await open('a');
     relay.set('ocx:42:g1', 3, 0); // the .docx room: three edits, none saved

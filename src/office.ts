@@ -28,6 +28,9 @@ export type WopiLike = Pick<WopiClient, 'parse' | 'checkFileInfo' | 'getFile' | 
 /** Why a document can't be opened here, said to the person in richdocuments' error box. */
 export class OpenRefused extends Error {}
 
+const damagedMessage = (why: string) =>
+  `This file looks damaged (${why}), so it isn't opened for editing: saving would replace it with an empty document. Download it to repair it.`;
+
 export interface OpenRequest {
   wopiSrc: string;
   accessToken: string;
@@ -161,9 +164,10 @@ export class Office {
       if (loadsFile) {
         bytes = await this.wopi.getFile(src, req.accessToken);
         const why = damage(bytes, ext as Format);
-        if (why) throw new OpenRefused(`This file looks damaged (${why}), so it isn't opened for editing: saving would replace it with an empty document. Download it to repair it.`);
+        if (why) throw new OpenRefused(damagedMessage(why));
       }
       const sid = randomBytes(24).toString('base64url');
+      this.dropStalePreloads();
       if (bytes) this.preloaded.set(sid, { bytes, at: this.now() });
       const s: Session = {
         sid,
@@ -226,6 +230,8 @@ export class Office {
         await this.newGeneration(file, 'changed-outside');
         file.baseMtime = mtime;
         this.state.changed();
+        // The new room is empty: this session loads the file into it.
+        return { mode: 'collab', loadsFile: true };
       }
       // Otherwise the room holds edits Nextcloud doesn't have: keep them; the first save
       // conflicts and the people in the room decide.
@@ -296,9 +302,19 @@ export class Office {
     const s = this.session(sid);
     const kept = this.preloaded.get(sid);
     this.preloaded.delete(sid);
-    for (const [k, v] of this.preloaded) if (this.now() - v.at > JOINING_MS) this.preloaded.delete(k);
+    this.dropStalePreloads();
     if (kept && this.now() - kept.at <= JOINING_MS) return kept.bytes;
-    return this.wopi.getFile(this.wopi.parse(s.wopiSrc), s.token);
+    const bytes = await this.wopi.getFile(this.wopi.parse(s.wopiSrc), s.token);
+    // This session was opened to load the file into a new room, but too long ago to trust the
+    // bytes it was checked with: check the fresh ones the same way.
+    const why = kept ? damage(bytes, s.ext as Format) : null;
+    if (why) throw new WopiError(422, damagedMessage(why));
+    return bytes;
+  }
+
+  /** Forget bytes kept for pages that never asked for them. */
+  private dropStalePreloads(): void {
+    for (const [sid, v] of this.preloaded) if (this.now() - v.at > JOINING_MS) this.preloaded.delete(sid);
   }
 
   /** A relay join token for the session's room. */

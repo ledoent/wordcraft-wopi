@@ -112,17 +112,40 @@ export async function typeIntoCell(page: Page, text: string): Promise<void> {
 }
 
 /** typeIntoCell, checked through the editor's API: on a loaded machine Craft Sheets 2.0.0 can
- * still lose the first keystrokes while it opens a cell. A cell that didn't get all of `text` is
- * cleared and typed again, up to three times. Craft Sheets only (it reads the shim's host page). */
+ * still lose the first keystrokes while it opens a cell. The editor takes keys and API calls on
+ * its own schedule, so this waits for the selected cell to settle, types, then reads the cell back
+ * for up to 5 s; a cell that doesn't hold all of `text` by then is cleared and typed again, up to
+ * three times. Craft Sheets only (it reads the shim's host page). */
 export async function typeIntoCellChecked(page: Page, text: string): Promise<void> {
+  const active = await settledSelection(page);
+  let value: unknown;
   for (let attempt = 1; ; attempt++) {
     await typeIntoCell(page, text);
-    if ((await editorCall<string>(page, 'getText')).includes(text)) return;
-    if (attempt === 3) throw new Error(`Craft Sheets lost keystrokes of "${text}" three times`);
-    // Enter moved the selection down: back to the cell, and clear the partial text.
+    const end = Date.now() + 5000;
+    for (;;) {
+      value = (await editorCall<{ values: unknown[][] }>(page, 'getRange', active)).values[0]?.[0] ?? null;
+      if (value === text) return;
+      if (Date.now() > end) break;
+      await page.waitForTimeout(250);
+    }
+    if (attempt === 3) throw new Error(`Craft Sheets lost keystrokes of "${text}" three times; ${active} holds ${JSON.stringify(value)}`);
+    // Clear what landed, and go back to the cell (Enter moved the selection down).
+    await editorCall(page, 'setRange', active, [['']]);
     await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Delete');
+    await settledSelection(page);
   }
+}
+
+/** The active cell once two reads 250 ms apart agree (the keys sent before have been handled). */
+async function settledSelection(page: Page): Promise<string> {
+  let last = '';
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const { active } = await editorCall<{ active: string }>(page, 'getSelection');
+    if (active === last) return active;
+    last = active;
+  }
+  return last;
 }
 
 export async function eventually<T>(fn: () => Promise<T>, check: (v: T) => boolean, what: string, timeout = 30_000): Promise<T> {

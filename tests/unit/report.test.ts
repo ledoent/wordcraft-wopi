@@ -30,6 +30,8 @@ describe('report.mjs', () => {
 
   it('puts both backends side by side, with missing figures shown as missing', () => {
     expect(row('| Idle |')).toBe('| Idle | 547 / 550 MiB | – / – | 1 / 2% | – / – |');
+    // Every scenario with editors open is in the server table too, measured or not.
+    expect(row('| One workbook |')).toBe('| One workbook | – / – | – / – | – / – | – / – |');
     expect(md).toContain('Image size: Collabora 1258 MiB, WordCraft 432 MiB.');
   });
 

@@ -262,11 +262,12 @@ async function run(): Promise<void> {
   } as Options);
   $('wc-loading').remove();
 
-  // Ctrl+S in Craft Sheets is the page's to handle: while co-editing, Craft Sheets 2.0.0 has
-  // answered it with "no file system in the browser" (seen in CI) instead of handing the page the
-  // file. The editor runs in a same-origin frame, so the page hears the key first and saves
-  // through the API, as ✕ does.
-  if (cfg.app === 'sheets') {
+  // Ctrl+S in Craft Sheets and Craft Slides is the page's to handle. While co-editing, Craft Sheets
+  // 2.0.0 has answered it with "no file system in the browser" (seen in CI) instead of handing the
+  // page the file; Craft Slides hands over its own .deckcraft, to be exported again as .pptx and
+  // sent as an autosave even when nothing changed. The editor runs in a same-origin frame, so the
+  // page hears the key first and saves through the API, as ✕ does: one export, none if unchanged.
+  if (cfg.app === 'sheets' || cfg.app === 'slides') {
     const frame = $('wc-editor').querySelector('iframe');
     const onKey = (e: KeyboardEvent) => {
       // Plain Ctrl+S only: Ctrl+Shift+S and the like stay the editor's.

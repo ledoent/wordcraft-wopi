@@ -3,7 +3,7 @@
 import JSZip from 'jszip';
 import { test, type Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { editorCall, eventually, expect, makePptx, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, holdAutosaves, makeOdp, makePptx, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
 
 const posts = async (id: string) => (await wopiLog()).filter((l) => l.path.includes(`/files/${id}_`) && l.method === 'POST');
 /** A text shape on the current slide, through the editor's API (typing on the canvas doesn't reach it in the test browser). */
@@ -29,16 +29,23 @@ test('a deck opens in Craft Slides; an edit is autosaved as .pptx, never as .dec
   expect(got).toEqual([]);
 });
 
-test('Ctrl+S in Craft Slides stores the .pptx too', async ({ page }) => {
+test('Ctrl+S in Craft Slides is the page’s: one .pptx, saved as the person’s save, not an autosave', async ({ page }) => {
   const id = await upload('Saved.pptx', await makePptx(['Press save']));
   const got = downloads(page);
   await openDocument(page, id, await token(id));
-  const before = (await posts(id)).length;
+  const editorFrame = page.frames().find((f) => f.url().includes('/browser/wc/editor/slides/'))!;
+  expect(await editorFrame.evaluate(() => !window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })))).toBe(true);
+  await holdAutosaves(page); // autosave would store the edit anyway
+  await addText(page, 'ctrlsslide');
+  await page.waitForTimeout(4000); // past the longest autosave delay
+  expect((await stored(id)).text).not.toContain('ctrlsslide');
   const box = (await page.locator('iframe').boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.5);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.9);
   await page.keyboard.press('Control+s');
-  await eventually(() => posts(id), (p) => p.length > before, 'the save', 30_000);
-  expect(sniffFormat((await stored(id)).bytes)).toBe('pptx');
+  const after = await eventually(() => stored(id), (f) => f.text.includes('ctrlsslide'), 'the save', 30_000);
+  expect(sniffFormat(after.bytes)).toBe('pptx');
+  const saves = await posts(id);
+  expect(saves.map((p) => p.autosave)).toEqual(['false']);
   expect(got).toEqual([]);
 });
 
@@ -85,10 +92,7 @@ test('a damaged deck is refused with richdocuments’ error, and the file is lef
 });
 
 test('an .odp gets the "not supported yet" message: Craft Slides can’t open it', async ({ page }) => {
-  const zip = new JSZip();
-  zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
-  zip.file('content.xml', '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>');
-  const id = await upload('Talk.odp', Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
+  const id = await upload('Talk.odp', await makeOdp());
   await page.goto(`${NC}/open.html?file=${id}&token=${await token(id)}&office=${encodeURIComponent(OFFICE)}`);
   const resp = await waitForMessage(page, 'Action_Load_Resp', { success: false });
   expect(String((resp as { Values: { errorMsg: string } }).Values.errorMsg)).toBe("WordCraft can't open .odp files yet. It opens .docx, .odt, .xlsx and .pptx files.");

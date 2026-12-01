@@ -42,6 +42,20 @@ describe('SaveGate', () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it('uploads nothing and holds Saved when Craft Slides can’t export the .pptx', async () => {
+    const uploaded: string[] = [];
+    const gate = new SaveGate(async (f, _rev) => {
+      const out = await storable(f, { baseFileName: 'Deck.pptx', pptx: () => Promise.reject(new Error('call timed out')) });
+      uploaded.push(out.name);
+      return true;
+    }, () => 1);
+    const release = vi.fn();
+    expect(await Promise.all([gate.onSave(file('deck.deckcraft')), gate.onSaved(4, release)]).then(([ok]) => ok)).toBe(false);
+    await flush();
+    expect(uploaded).toEqual([]);
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it('drops Saved when the upload fails, so the relay asks again', async () => {
     const gate = new SaveGate(async () => false, () => 1);
     const release = vi.fn();

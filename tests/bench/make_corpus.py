@@ -6,6 +6,7 @@
 
 Generated, not committed: no binaries in the repository.
 """
+import io
 import struct
 import sys
 import zlib
@@ -92,14 +93,11 @@ d.add_paragraph("Prices exclude tax.")
 d.save(out / "table.docx")
 
 # 3. An inline picture
-img = out / "_picture.png"
-img.write_bytes(png(240, 120))
 d = Document()
 d.add_paragraph("A picture follows.")
-d.add_picture(str(img), width=Inches(3))
+d.add_picture(io.BytesIO(png(240, 120)), width=Inches(3))
 d.add_paragraph("And text after it.")
 d.save(out / "picture.docx")
-img.unlink()
 
 # 4. Comments
 d = Document()
@@ -221,8 +219,6 @@ ws.add_chart(chart, "F2")
 wb.save(out / "budget.xlsx")
 
 # 9. A deck: title and bullet layouts, speaker notes, a table, a picture, a text box, a shape, a chart
-picture = out / "_picture.png"
-picture.write_bytes(png(240, 120))
 prs = Presentation()
 s = prs.slides.add_slide(prs.slide_layouts[0])
 s.shapes.title.text = "Quarterly review"
@@ -244,7 +240,7 @@ for r, row in enumerate([("Item", "Monthly", "Notes"), ("VPS-2", "$10", "4 vCore
     for c, v in enumerate(row):
         table.cell(r, c).text = v
 s = prs.slides.add_slide(prs.slide_layouts[6])
-s.shapes.add_picture(str(picture), Inches(1), Inches(1), width=Inches(3))
+s.shapes.add_picture(io.BytesIO(png(240, 120)), Inches(1), Inches(1), width=Inches(3))
 s.shapes.add_textbox(Inches(5), Inches(1), Inches(3), Inches(1)).text_frame.text = "A caption beside the picture."
 s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(1), Inches(4), Inches(4), Inches(1)).text_frame.text = "Call to action"
 s = prs.slides.add_slide(prs.slide_layouts[5])
@@ -255,6 +251,5 @@ data.add_series("Collabora", (547, 771))
 data.add_series("WordCraft", (103, 92))
 s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.5), Inches(8), Inches(5), data)
 prs.save(out / "deck.pptx")
-picture.unlink()
 
 print("\n".join(sorted(p.name for p in out.iterdir())))

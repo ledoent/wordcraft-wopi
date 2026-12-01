@@ -200,8 +200,8 @@ async function xlsx(zip: JSZip, workbook: string, ignore?: string): Promise<Work
   return s;
 }
 
-const A_PARAGRAPH = /<a:p>[\s\S]*?<\/a:p>|<a:p\/>/g;
-const A_TEXT = /<a:t>([^<]*)<\/a:t>/g;
+const A_PARAGRAPH = /<a:p(?:\s[^>]*)?>[\s\S]*?<\/a:p>|<a:p\/>/g;
+const A_TEXT = /<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g;
 
 async function pptx(zip: JSZip, presentation: string, ignore?: string): Promise<DeckStructure> {
   const read = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
@@ -219,7 +219,7 @@ async function pptx(zip: JSZip, presentation: string, ignore?: string): Promise<
     s.tables += count(xml, /<a:tbl>/g);
     s.pictures += count(xml, /<p:pic>/g);
     s.charts += count(xml, /<c:chart\b/g);
-    const slideRels = await read(path.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'));
+    const slideRels = await read(path.replace(/([^/]+)$/, '_rels/$1.rels'));
     const notesTarget = /Target="([^"]*notesSlide\d+\.xml)"/.exec(slideRels)?.[1];
     if (notesTarget) {
       const notes = await read(`ppt/notesSlides/${notesTarget.split('/').pop()}`);

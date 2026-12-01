@@ -1,9 +1,9 @@
 // Craft Slides behind the shim: .pptx opens, and every save reaches Nextcloud as a .pptx, never as
 // the editor's own .deckcraft (which it hands back for Ctrl+S and autosave alike).
 import JSZip from 'jszip';
-import { test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { editorCall, eventually, expect, holdAutosaves, makeOdp, makePptx, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, holdAutosaves, makeOdp, makePptx, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE, test } from './helpers.js';
 
 const posts = async (id: string) => (await wopiLog()).filter((l) => l.path.includes(`/files/${id}_`) && l.method === 'POST');
 /** A text shape on the current slide, through the editor's API (typing on the canvas doesn't reach it in the test browser). */
@@ -49,12 +49,12 @@ test('Ctrl+S in Craft Slides is the page’s: one .pptx, saved as the person’s
   expect(got).toEqual([]);
 });
 
-test('a viewer can’t change a deck: Craft Slides refuses, and nothing reaches the file or the people editing it', async ({ browser }) => {
+test('a viewer can’t change a deck: Craft Slides refuses, and nothing reaches the file or the people editing it', async ({ newPage }) => {
   const id = await upload('Locked.pptx', await makePptx(['Look only']));
-  const editor = await (await browser.newContext()).newPage();
+  const editor = await newPage();
   await openDocument(editor, id, await token(id, { user: 'ann', name: 'Ann' }));
   const before = await stored(id);
-  const viewer = await (await browser.newContext()).newPage();
+  const viewer = await newPage();
   await openDocument(viewer, id, await token(id, { canWrite: false, user: 'vic', name: 'Vic' }));
   await expect(viewer.frameLocator('iframe[name="office"]').locator('#wc-status')).toHaveText("Read only: changes aren't saved");
   // Joined as a viewer, Craft Slides itself refuses the edit; nothing must change either way.

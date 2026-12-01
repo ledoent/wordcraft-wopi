@@ -1,12 +1,12 @@
 // Helpers for the compose suite: real Nextcloud 33 + richdocuments 10.3.2, with BACKEND=collabora
 // (the baseline) or BACKEND=wordcraft (the shim). The same tests run against both.
 import { expect, type Browser, type Page } from '@playwright/test';
-import { documentText, makeDocx } from '../e2e-fake/helpers.js';
+import { documentText, makeDocx, makeXlsx, typeIntoCell } from '../e2e-fake/helpers.js';
 
 export const NC = 'http://nextcloud.localhost:8080';
 export const PASSWORD = 'wordcraft-e2e-only';
 export const BACKEND = (process.env.BACKEND ?? 'wordcraft') as 'wordcraft' | 'collabora';
-export { documentText, makeDocx, expect };
+export { documentText, makeDocx, makeXlsx, typeIntoCell, expect };
 
 const auth = (user: string) => `Basic ${Buffer.from(`${user}:${PASSWORD}`).toString('base64')}`;
 
@@ -84,6 +84,18 @@ export async function focusDocument(page: Page): Promise<void> {
   // selecting a picture or table under the pointer.
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.8);
   await page.keyboard.press('Control+End');
+}
+
+/** Select an empty cell of the open workbook, `rowsBelow` rows under its last used cell: the same
+ * keys in Collabora Calc and Craft Sheets. */
+export async function goToEmptyCell(page: Page, rowsBelow = 2): Promise<void> {
+  await focusDocument(page);
+  for (let i = 0; i < rowsBelow; i++) await page.keyboard.press('ArrowDown');
+}
+
+export async function typeInEmptyCell(page: Page, text: string): Promise<void> {
+  await goToEmptyCell(page);
+  await typeIntoCell(page, text);
 }
 
 /** Ask the backend to save now (Collabora autosaves only after 30 s idle). */

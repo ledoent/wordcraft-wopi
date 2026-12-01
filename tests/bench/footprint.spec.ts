@@ -1,12 +1,12 @@
-// What the office server costs: its container's memory and CPU while idle, with one editor, five
-// editors in one document and five documents open; how long a document takes to open; how much
+// What the office server costs: its container's memory and CPU while idle, with one editor, one
+// workbook, five editors in one document and five documents open; how long a document takes to open; how much
 // the browser receives; and how much memory the browser uses.
 //   BACKEND=wordcraft pnpm bench footprint
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type Browser, type Page } from '@playwright/test';
-import { BACKEND, focusDocument, makeDocx, openInOffice, signedIn, unique, uploadToWorkshop } from '../e2e/nextcloud.js';
+import { BACKEND, focusDocument, makeDocx, makeXlsx, openInOffice, signedIn, unique, uploadToWorkshop } from '../e2e/nextcloud.js';
 
 const CONTAINER = `wordcraft-wopi-${BACKEND}-1`;
 const OFFICE = '://office.localhost:8080';
@@ -144,6 +144,7 @@ async function scenario(browser: Browser, key: string, users: string[], fileIds:
 }
 
 const docx = async (prefix: string) => uploadToWorkshop(`${unique(prefix)}.docx`, await makeDocx([prefix]));
+const xlsx = async (prefix: string) => uploadToWorkshop(`${unique(prefix)}.xlsx`, await makeXlsx([[prefix, '1'], ['second row', '2']]));
 const EDITORS = ['editor1', 'editor2', 'editor3', 'editor4', 'editor5'];
 
 test.describe.configure({ mode: 'serial' });
@@ -166,6 +167,10 @@ test('idle', async () => {
 
 test('one editor', async ({ browser }) => {
   await scenario(browser, 'oneEditor', ['owner'], [await docx('one-editor')]);
+});
+
+test('one workbook', async ({ browser }) => {
+  await scenario(browser, 'oneWorkbook', ['owner'], [await xlsx('one-workbook')]);
 });
 
 test('five editors, one document', async ({ browser }) => {

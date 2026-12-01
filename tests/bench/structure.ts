@@ -1,8 +1,12 @@
-// What a round trip can lose, counted from the document's own XML: paragraphs, headings, list
-// items, tables, pictures, comments, tracked changes, bold runs, and the text itself.
+// What a round trip can lose, counted from the file's own XML. Documents: paragraphs, headings,
+// list items, tables, pictures, comments, tracked changes, bold runs and the text. Workbooks:
+// sheets, cells, formulas, merged ranges, conditional formats, validations, names, charts,
+// comments and frozen panes.
 import JSZip from 'jszip';
 
-export interface Structure {
+export type Structure = DocumentStructure | WorkbookStructure;
+
+export interface DocumentStructure {
   format: 'docx' | 'odt';
   /** The body's text, one line per paragraph: no comments, no deleted text, no change metadata. */
   text: string;
@@ -14,6 +18,23 @@ export interface Structure {
   comments: number;
   trackedChanges: number;
   boldRuns: number;
+}
+
+export interface WorkbookStructure {
+  format: 'xlsx';
+  /** Each sheet's name, then its cells (`A1=value`), a row per line. Formula cells are left out:
+   * their cached values are the writer's choice (openpyxl writes none), the formulas are counted. */
+  text: string;
+  sheets: number;
+  cells: number;
+  formulas: number;
+  merges: number;
+  conditionalFormats: number;
+  validations: number;
+  names: number;
+  charts: number;
+  comments: number;
+  frozenPanes: number;
 }
 
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
@@ -63,7 +84,7 @@ function isListItem(paragraph: string, numberedStyle: Set<string>): boolean {
   return numbering(pPr) ?? numberedStyle.has(/<w:pStyle w:val="([^"]+)"/.exec(pPr)?.[1] ?? '');
 }
 
-async function docx(zip: JSZip, doc: string): Promise<Structure> {
+async function docx(zip: JSZip, doc: string): Promise<DocumentStructure> {
   const comments = (await zip.file('word/comments.xml')?.async('string')) ?? '';
   const numberedStyle = numberedStyles((await zip.file('word/styles.xml')?.async('string')) ?? '');
   const paras = doc.match(W_PARAGRAPH) ?? [];
@@ -94,7 +115,7 @@ function boldStyles(...xml: string[]): Set<string> {
   return names;
 }
 
-async function odt(zip: JSZip, content: string): Promise<Structure> {
+async function odt(zip: JSZip, content: string): Promise<DocumentStructure> {
   const styles = (await zip.file('styles.xml')?.async('string')) ?? '';
   const body = content.slice(content.indexOf('<office:body'));
   // Comments and the tracked-changes log hold paragraphs, authors and dates that aren't body text.
@@ -120,16 +141,67 @@ async function odt(zip: JSZip, content: string): Promise<Structure> {
   };
 }
 
-export async function structureOf(bytes: Buffer): Promise<Structure> {
+/** Relationship Id → target, whatever order the attributes are written in. */
+const relationships = (xml: string) => new Map([...xml.matchAll(/<Relationship\b([^>]*)>/g)].map((m) => [/\bId="([^"]+)"/.exec(m[1]!)?.[1], /\bTarget="([^"]+)"/.exec(m[1]!)?.[1]] as const));
+const files = (zip: JSZip, re: RegExp) => Object.keys(zip.files).filter((f) => re.test(f));
+
+async function xlsx(zip: JSZip, workbook: string, ignore?: string): Promise<WorkbookStructure> {
+  const read = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
+  const shared = [...(await read('xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => [...m[1]!.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((t) => t[1]).join(''));
+  const rels = relationships(await read('xl/_rels/workbook.xml.rels'));
+  const sheets = [...workbook.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => ({
+    name: /\bname="([^"]+)"/.exec(m[1]!)?.[1] ?? '',
+    path: `xl/${(rels.get(/\br:id="([^"]+)"/.exec(m[1]!)?.[1]) ?? '').replace(/^\/?(xl\/)?/, '')}`,
+  }));
+  const s: WorkbookStructure = { format: 'xlsx', text: '', sheets: sheets.length, cells: 0, formulas: 0, merges: 0, conditionalFormats: 0, validations: 0, names: 0, charts: 0, comments: 0, frozenPanes: 0 };
+  const lines: string[] = [];
+  for (const sheet of sheets) {
+    const xml = await read(sheet.path);
+    lines.push(sheet.name);
+    for (const row of xml.match(/<row\b[\s\S]*?<\/row>/g) ?? []) {
+      const cells: string[] = [];
+      for (const c of row.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const body = c[2] ?? '';
+        if (/<f\b/.test(body)) {
+          s.formulas++;
+          continue;
+        }
+        const type = /\bt="(\w+)"/.exec(c[1]!)?.[1];
+        const v = /<v>([^<]*)<\/v>/.exec(body)?.[1];
+        const value = type === 's' ? shared[Number(v)] : type === 'inlineStr' ? [...body.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((t) => t[1]).join('') : type === 'str' || type === 'b' || v === undefined ? v : String(Number(v));
+        if (value === undefined || value === '' || (ignore && unescapeXml(value).includes(ignore))) continue;
+        s.cells++;
+        cells.push(`${/\br="([A-Z]+\d+)"/.exec(c[1]!)?.[1]}=${value}`);
+      }
+      if (cells.length) lines.push(cells.join(' '));
+    }
+    s.merges += count(xml, /<mergeCell /g);
+    s.conditionalFormats += count(xml, /<cfRule /g);
+    s.validations += count(xml, /<dataValidation /g);
+    s.frozenPanes += count(xml, /<pane\b[^>]*state="frozen"/g);
+  }
+  // Excel writes xl/comments1.xml, openpyxl xl/comments/comment1.xml.
+  for (const f of files(zip, /^xl\/comments(?:\/comment)?\d*\.xml$/)) s.comments += count(await read(f), /<comment /g);
+  s.charts = files(zip, /^xl\/charts\/chart\d+\.xml$/).length;
+  s.names = [...workbook.matchAll(/<definedName\b[^>]*\bname="([^"]+)"/g)].filter((m) => !m[1]!.startsWith('_xlnm')).length;
+  s.text = unescapeXml(lines.join('\n'));
+  return s;
+}
+
+/** What `bytes` hold: a .docx, .odt or .xlsx. `ignore`: workbook cells containing this text (a
+ * marker a test typed) are left out of the counts and the text. */
+export async function structureOf(bytes: Buffer, ignore?: string): Promise<Structure> {
   const zip = await JSZip.loadAsync(bytes);
   const doc = await zip.file('word/document.xml')?.async('string');
   if (doc) return docx(zip, doc);
+  const workbook = await zip.file('xl/workbook.xml')?.async('string');
+  if (workbook) return xlsx(zip, workbook, ignore);
   const content = await zip.file('content.xml')?.async('string');
   if (content) return odt(zip, content);
-  throw new Error('neither .docx nor .odt');
+  throw new Error('neither .docx, .xlsx nor .odt');
 }
 
-/** The body text of a .docx or .odt, one line per paragraph. */
+/** The text of a .docx or .odt (one line per paragraph), or of an .xlsx (a row of cells per line). */
 export async function documentText(bytes: Buffer): Promise<string> {
   return (await structureOf(bytes)).text;
 }

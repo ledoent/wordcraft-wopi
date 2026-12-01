@@ -42,22 +42,45 @@ const measures = [
   ['Received over the scenario (median per tab)', (s) => fmt(median(s?.sessionMiB), ' MiB')],
   ['Browser memory added', (s) => fmt(s?.browserRssMiB?.added, ' MiB')],
 ];
-for (const [key, label] of [['oneEditor', 'One editor'], ['fiveEditorsOneDoc', 'Five editors, one document'], ['fiveDocs', 'Five documents']]) {
+for (const [key, label] of [['oneEditor', 'One editor'], ['oneWorkbook', 'One workbook'], ['fiveEditorsOneDoc', 'Five editors, one document'], ['fiveDocs', 'Five documents']]) {
   for (const [measure, show] of measures) lines.push(`| ${label} | ${measure} | ${show(bench.collabora?.scenarios?.[key])} | ${show(bench.wordcraft?.scenarios?.[key])} |`);
 }
-lines.push('', '## Round-trip fidelity', '');
-lines.push('| Document | Backend | Format kept | Text identical | Paragraphs | Headings | List items | Tables | Pictures | Comments | Tracked changes | Bold runs | Page 1 pixels changed |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-const files = new Set(backends.flatMap((b) => Object.keys(fidelity[b]?.files ?? {})));
-for (const file of [...files].sort()) {
-  for (const b of backends) {
-    const r = fidelity[b]?.files?.[file];
-    if (!r) {
-      lines.push(`| ${file} | ${b} | – | – | | | | | | | | | |`);
-      continue;
+lines.push('', '## Round-trip fidelity');
+// One table per kind of file, each with the counts its reader (tests/bench/structure.ts) takes.
+const families = [
+  {
+    title: 'Documents',
+    match: /\.(docx|odt)$/,
+    counts: [['paragraphs', 'Paragraphs'], ['headings', 'Headings'], ['listItems', 'List items'], ['tables', 'Tables'], ['pictures', 'Pictures'], ['comments', 'Comments'], ['trackedChanges', 'Tracked changes'], ['boldRuns', 'Bold runs']],
+    pixels: true,
+  },
+  {
+    title: 'Spreadsheets',
+    match: /\.xlsx$/,
+    counts: [['sheets', 'Sheets'], ['cells', 'Cells'], ['formulas', 'Formulas'], ['merges', 'Merged ranges'], ['conditionalFormats', 'Conditional formats'], ['validations', 'Validations'], ['names', 'Names'], ['charts', 'Charts'], ['comments', 'Comments'], ['frozenPanes', 'Frozen panes']],
+  },
+];
+const files = [...new Set(backends.flatMap((b) => Object.keys(fidelity[b]?.files ?? {})))].sort();
+for (const family of families) {
+  const mine = files.filter((f) => family.match.test(f));
+  if (!mine.length) continue;
+  const heads = ['Format kept', 'Text identical', ...family.counts.map(([, label]) => label), ...(family.pixels ? ['Page 1 pixels changed'] : [])];
+  lines.push('', `### ${family.title}`, '', `| File | Backend | ${heads.join(' | ')} |`, `| --- | --- | ${heads.map(() => '---').join(' | ')} |`);
+  for (const file of mine) {
+    for (const b of backends) {
+      const r = fidelity[b]?.files?.[file];
+      if (!r) {
+        lines.push(`| ${file} | ${b} | ${heads.map(() => '–').join(' | ')} |`);
+        continue;
+      }
+      const pair = (k) => (r.before[k] === r.after[k] ? fmt(r.after[k]) : `**${fmt(r.before[k])} → ${fmt(r.after[k])}**`);
+      const cells = [r.formatKept ? 'yes' : '**no**', r.textIdentical ? 'yes' : '**no**', ...family.counts.map(([k]) => pair(k)), ...(family.pixels ? [pixels(render?.[file]?.[b])] : [])];
+      lines.push(`| ${file} | ${b} | ${cells.join(' | ')} |`);
     }
-    const pair = (k) => (r.before[k] === r.after[k] ? fmt(r.after[k]) : `**${fmt(r.before[k])} → ${fmt(r.after[k])}**`);
-    lines.push(`| ${file} | ${b} | ${r.formatKept ? 'yes' : '**no**'} | ${r.textIdentical ? 'yes' : '**no**'} | ${pair('paragraphs')} | ${pair('headings')} | ${pair('listItems')} | ${pair('tables')} | ${pair('pictures')} | ${pair('comments')} | ${pair('trackedChanges')} | ${pair('boldRuns')} | ${pixels(render?.[file]?.[b])} |`);
   }
 }
-lines.push('', 'Each round trip opens the document, types one word at the end and saves, so a few changed pixels are expected. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.');
+lines.push(
+  '',
+  'Each round trip opens the file, adds one word (at the end of a document, in an empty cell of a workbook) and saves, so a few changed pixels are expected; the added cell is left out of the workbook counts. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.',
+);
 console.log(lines.join('\n'));

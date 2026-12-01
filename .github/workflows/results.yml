@@ -36,7 +36,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - name: Make the corpus
         run: |
-          python3 -m venv .venv && .venv/bin/pip install -q python-docx==1.2.0 odfpy==1.4.1
+          python3 -m venv .venv && .venv/bin/pip install -q python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5
           .venv/bin/python tests/bench/make_corpus.py test-results/corpus
       - run: bash compose/up.sh ${{ matrix.backend }}
       - run: BACKEND=${{ matrix.backend }} CORPUS=test-results/corpus pnpm exec playwright test -c playwright.bench.config.ts

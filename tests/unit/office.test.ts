@@ -211,10 +211,12 @@ describe('opening', () => {
 
   it('a file renamed into another editor’s format starts over in its rooms, once nothing is unsaved', async () => {
     await open('a');
-    relay.set('ocx:42:g1', 3, 0); // the .docx room: three edits, none saved
+    relay.set('ocx:42:g1', 3, 1); // someone is still in the .docx room
     nc.info.set('s', { BaseFileName: 'Plan.xlsx' });
     nc.content = await xlsx();
     await expect(open('s')).rejects.toThrow(/still open under its old name/);
+    relay.set('ocx:42:g1', 3, 0); // they left three edits, none saved
+    await expect(open('s')).rejects.toThrow(/Rename it back and open it once to save them/);
     relay.set('ocx:42:g1', 0, 0); // everything saved
     const { session } = await open('s');
     expect([session.app, session.generation]).toEqual(['sheets', 2]);

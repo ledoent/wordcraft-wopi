@@ -243,8 +243,9 @@ export class Office {
    * editor's rooms, unless the old room still has people or unsaved edits. Under the file lock. */
   private async switchApp(file: FileState, app: App): Promise<void> {
     const room = await this.relay.inspect(file.app, Office.roomId(file));
-    if (room && (room.people.length > 0 || room.rev > file.persistedRev)) {
-      throw new OpenRefused('This file is still open under its old name. Try again once everyone has closed it.');
+    if (room && room.people.length > 0) throw new OpenRefused('This file is still open under its old name. Try again once everyone has closed it.');
+    if (room && room.rev > file.persistedRev) {
+      throw new OpenRefused("This file has edits from before it was renamed that aren't saved yet. Rename it back and open it once to save them, then rename it again.");
     }
     await this.newGeneration(file, 'type-changed');
     file.app = app;

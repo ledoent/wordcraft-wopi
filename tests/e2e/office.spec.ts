@@ -177,7 +177,7 @@ test('a viewer can read a workbook but not change it', async ({ browser }) => {
   const before = await workshopFile(name);
   const page = await signedIn(browser, 'viewer');
   await openInOffice(page, id);
-  await typeInEmptyCell(page, 'viewercell');
+  await typeInEmptyCell(page, 'viewercell', { checked: false });
   await saveNow(page);
   await page.waitForTimeout(8000);
   expect((await workshopFile(name)).etag).toBe(before.etag);

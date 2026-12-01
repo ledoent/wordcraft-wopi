@@ -3,14 +3,15 @@
 import JSZip from 'jszip';
 import { test, type Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, typeIntoCellChecked, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
 
-/** Type into an empty cell (two rows below the last used one) and commit it. */
-async function typeInEmptyCell(page: Page, text: string): Promise<void> {
+/** Type into an empty cell (two rows below the last used one) and commit it: checked through the
+ * editor's API (and typed again if keystrokes were lost), unless `checked` is false. */
+async function typeInEmptyCell(page: Page, text: string, { checked = true } = {}): Promise<void> {
   await focusDocument(page);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
-  await typeIntoCell(page, text);
+  await (checked ? typeIntoCellChecked(page, text) : typeIntoCell(page, text));
 }
 
 const posts = async (id: string) => (await wopiLog()).filter((l) => l.path.includes(`/files/${id}_`) && l.method === 'POST');
@@ -61,7 +62,7 @@ test('a viewer can’t change a workbook: what they type reaches neither the fil
   const viewer = await (await browser.newContext()).newPage();
   await openDocument(viewer, id, await token(id, { canWrite: false, user: 'vic', name: 'Vic' }));
   await expect(viewer.frameLocator('iframe[name="office"]').locator('#wc-status')).toHaveText("Read only: changes aren't saved");
-  await typeInEmptyCell(viewer, 'viewertyped');
+  await typeInEmptyCell(viewer, 'viewertyped', { checked: false });
   await viewer.waitForTimeout(5000);
   expect(await editorCall<string>(editor, 'getText')).not.toContain('viewertyped');
   expect((await stored(id)).mtime).toBe(before.mtime);

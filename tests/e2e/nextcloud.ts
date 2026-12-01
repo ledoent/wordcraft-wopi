@@ -1,7 +1,7 @@
 // Helpers for the compose suite: real Nextcloud 33 + richdocuments 10.3.2, with BACKEND=collabora
 // (the baseline) or BACKEND=wordcraft (the shim). The same tests run against both.
 import { expect, type Browser, type Page } from '@playwright/test';
-import { documentText, editorCall, makeDocx, makeXlsx, typeIntoCell } from '../e2e-fake/helpers.js';
+import { documentText, editorCall, makeDocx, makeXlsx, typeIntoCell, typeIntoCellChecked } from '../e2e-fake/helpers.js';
 
 export const NC = 'http://nextcloud.localhost:8080';
 export const PASSWORD = 'wordcraft-e2e-only';
@@ -93,9 +93,11 @@ export async function goToEmptyCell(page: Page, rowsBelow = 2): Promise<void> {
   for (let i = 0; i < rowsBelow; i++) await page.keyboard.press('ArrowDown');
 }
 
-export async function typeInEmptyCell(page: Page, text: string): Promise<void> {
+/** goToEmptyCell, then type `text`. On WordCraft the typing is checked through the editor's API
+ * and repeated if Craft Sheets lost keystrokes, unless `checked` is false (a viewer's typing). */
+export async function typeInEmptyCell(page: Page, text: string, { checked = true } = {}): Promise<void> {
   await goToEmptyCell(page);
-  await typeIntoCell(page, text);
+  await (checked && BACKEND === 'wordcraft' ? typeIntoCellChecked(page, text) : typeIntoCell(page, text));
 }
 
 /** Ask the backend to save now (Collabora autosaves only after 30 s idle). */

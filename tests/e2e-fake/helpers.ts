@@ -111,6 +111,20 @@ export async function typeIntoCell(page: Page, text: string): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
+/** typeIntoCell, checked through the editor's API: on a loaded machine Craft Sheets 2.0.0 can
+ * still lose the first keystrokes while it opens a cell. A cell that didn't get all of `text` is
+ * cleared and typed again, up to three times. Craft Sheets only (it reads the shim's host page). */
+export async function typeIntoCellChecked(page: Page, text: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    await typeIntoCell(page, text);
+    if ((await editorCall<string>(page, 'getText')).includes(text)) return;
+    if (attempt === 3) throw new Error(`Craft Sheets lost keystrokes of "${text}" three times`);
+    // Enter moved the selection down: back to the cell, and clear the partial text.
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Delete');
+  }
+}
+
 export async function eventually<T>(fn: () => Promise<T>, check: (v: T) => boolean, what: string, timeout = 30_000): Promise<T> {
   const end = Date.now() + timeout;
   for (;;) {

@@ -62,6 +62,14 @@ const THEME = `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/200
   ['accent3', '9BBB59'], ['accent4', '8064A2'], ['accent5', '4BACC6'], ['accent6', 'F79646'], ['hlink', '0000FF'], ['folHlink', '800080'],
 ].map(([n, c]) => `<a:${n}><a:srgbClr val="${c}"/></a:${n}>`).join('')}</a:clrScheme><a:fontScheme name="Test"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Test"><a:fillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${'<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>'.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
 
+/** A minimal .odp, which the shim doesn't open (Craft Slides shows it as a blank deck). */
+export async function makeOdp(): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
+  zip.file('content.xml', '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>');
+  return Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
+}
+
 /** A small .pptx: one slide per entry of `titles`, each a text box holding it. Complete enough
  * (master, layout, theme) for PowerPoint, Collabora and Craft Slides alike. */
 export async function makePptx(titles: string[]): Promise<Buffer> {
@@ -113,6 +121,11 @@ export async function stored(fileId: string): Promise<{ bytes: Buffer; mtime: st
   const r = (await (await fetch(`${NC}/test/files/${fileId}`)).json()) as { base64: string; mtime: string };
   const bytes = Buffer.from(r.base64, 'base64');
   return { bytes, mtime: r.mtime, text: await documentText(bytes).catch(() => '') };
+}
+
+/** Abort the page's autosave uploads, so only a save the test makes (Ctrl+S, ✕) can reach the file. */
+export async function holdAutosaves(page: Page): Promise<void> {
+  await page.route('**/api/session/*/save', (route) => (route.request().headers()['x-save-reason'] === 'autosave' ? route.abort() : route.continue()));
 }
 
 export async function wopiLog(): Promise<Array<{ method: string; path: string; override?: string; status: number; proof: string; timestamp?: string; autosave?: string }>> {

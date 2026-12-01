@@ -1,14 +1,14 @@
 // Helpers for the compose suite: real Nextcloud 33 + richdocuments 10.3.2, with BACKEND=collabora
 // (the baseline) or BACKEND=wordcraft (the shim). The same tests run against both.
 import { expect, type Browser, type Page } from '@playwright/test';
-import { documentText, editorCall, makeDocx, makePptx, makeXlsx, typeIntoCell, typeIntoCellChecked } from '../e2e-fake/helpers.js';
+import { documentText, editorCall, makeDocx, makeOdp, makePptx, makeXlsx, typeIntoCell, typeIntoCellChecked } from '../e2e-fake/helpers.js';
 
 export const NC = 'http://nextcloud.localhost:8080';
 export const PASSWORD = 'wordcraft-e2e-only';
 export const BACKEND = (process.env.BACKEND ?? 'wordcraft') as 'wordcraft' | 'collabora';
-export { documentText, editorCall, makeDocx, makePptx, makeXlsx, typeIntoCell, expect };
+export { documentText, editorCall, makeDocx, makeOdp, makePptx, makeXlsx, typeIntoCell, expect };
 
-const auth = (user: string) => `Basic ${Buffer.from(`${user}:${PASSWORD}`).toString('base64')}`;
+export const auth = (user: string) => `Basic ${Buffer.from(`${user}:${PASSWORD}`).toString('base64')}`;
 
 /** Upload `bytes` as /Workshop/<name> of the owner's files; returns the Nextcloud file id. */
 export async function uploadToWorkshop(name: string, bytes: Buffer): Promise<string> {
@@ -23,6 +23,27 @@ export async function uploadToWorkshop(name: string, bytes: Buffer): Promise<str
   const id = /<oc:fileid>(\d+)<\/oc:fileid>/.exec(await find.text())?.[1];
   if (!id) throw new Error(`no file id for ${name}`);
   return id;
+}
+
+/** Open the file again in a fresh session and, on the shim (whose editor API the test can read),
+ * check it shows `marker`. */
+export async function reopenShows(browser: Browser, fileId: string, marker: string): Promise<void> {
+  const page = await signedIn(browser, 'owner');
+  await openInOffice(page, fileId);
+  if (BACKEND === 'wordcraft') expect(await editorCall<string>(page, 'getText')).toContain(marker);
+  await page.close();
+}
+
+/** Make /Workshop/<name> the way the Files app's New menu does (richdocuments fills it with its blank
+ * template of that type); returns the Nextcloud file id. */
+export async function newFromTemplate(name: string): Promise<string> {
+  const res = await fetch(`${NC}/ocs/v2.php/apps/files/api/v1/templates/create?format=json`, {
+    method: 'POST',
+    headers: { Authorization: auth('owner'), 'OCS-APIRequest': 'true', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filePath: `/Workshop/${name}`, templatePath: '', templateType: 'user' }),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  return String(((await res.json()) as { ocs: { data: { fileid: number } } }).ocs.data.fileid);
 }
 
 /** The file's bytes and text as Nextcloud has them now. */

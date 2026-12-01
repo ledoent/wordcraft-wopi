@@ -4,6 +4,7 @@ import { test } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
 import {
   addTextToSlide,
+  auth,
   BACKEND,
   editorCall,
   NC,
@@ -12,9 +13,12 @@ import {
   focusDocument,
   goToEmptyCell,
   makeDocx,
+  makeOdp,
   makePptx,
   makeXlsx,
+  newFromTemplate,
   openInOffice,
+  reopenShows,
   replaceWorkshopFile,
   saveNow,
   signedIn,
@@ -44,9 +48,7 @@ test('open, type, save, reopen', async ({ browser }) => {
   const f = await eventually(() => workshopFile(name), (x) => x.text.includes('single-editor-marker'), 'the save');
   expect(f.text).toContain('Opening line');
   await page.close();
-  const again = await signedIn(browser, 'owner');
-  await openInOffice(again, id);
-  await again.close();
+  await reopenShows(browser, id, 'single-editor-marker');
 });
 
 test('five editors type at the same time, each on their own line; the downloaded file has all five', async ({ browser }) => {
@@ -146,9 +148,7 @@ test('a workbook: type in a cell, save, reopen; it stays an .xlsx', async ({ bro
   expect(sniffFormat(f.bytes)).toBe('xlsx');
   expect(f.text).toContain('A2=VPS');
   await page.close();
-  const again = await signedIn(browser, 'owner');
-  await openInOffice(again, id);
-  await again.close();
+  await reopenShows(browser, id, 'cellmarker');
 });
 
 test('two editors type into different cells of one workbook; the file has both', async ({ browser }) => {
@@ -189,14 +189,7 @@ test('a viewer can read a workbook but not change it', async ({ browser }) => {
 
 test('New spreadsheet: richdocuments’ empty template opens, takes a cell and saves as .xlsx', async ({ browser }) => {
   const name = `${unique('new-book')}.xlsx`;
-  // What the Files app's New menu calls (richdocuments fills the file with its template.xlsx).
-  const res = await fetch(`${NC}/ocs/v2.php/apps/files/api/v1/templates/create?format=json`, {
-    method: 'POST',
-    headers: { Authorization: `Basic ${Buffer.from('owner:wordcraft-e2e-only').toString('base64')}`, 'OCS-APIRequest': 'true', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filePath: `/Workshop/${name}`, templatePath: '', templateType: 'user' }),
-  });
-  expect(res.status, await res.clone().text()).toBe(200);
-  const id = String(((await res.json()) as { ocs: { data: { fileid: number } } }).ocs.data.fileid);
+  const id = await newFromTemplate(name);
   expect(sniffFormat((await workshopFile(name)).bytes)).toBe('xlsx');
   const page = await signedIn(browser, 'owner');
   await openInOffice(page, id);
@@ -231,9 +224,7 @@ test('a deck: add text, save, reopen; it stays a .pptx, with no .deckcraft besid
   expect(f.text).toContain('Goals');
   expect((await workshopNames()).filter((n) => n.endsWith('.deckcraft'))).toEqual([]);
   await page.close();
-  const again = await signedIn(browser, 'owner');
-  await openInOffice(again, id);
-  await again.close();
+  await reopenShows(browser, id, 'slidemarker');
 });
 
 test('two editors add text to one deck; the file has both', async ({ browser }) => {
@@ -255,13 +246,7 @@ test('two editors add text to one deck; the file has both', async ({ browser }) 
 test('New presentation: richdocuments’ empty template opens, takes a slide and saves as .pptx', async ({ browser }) => {
   test.skip(BACKEND === 'collabora', 'adds through the shim editor’s API');
   const name = `${unique('new-deck')}.pptx`;
-  const res = await fetch(`${NC}/ocs/v2.php/apps/files/api/v1/templates/create?format=json`, {
-    method: 'POST',
-    headers: { Authorization: `Basic ${Buffer.from('owner:wordcraft-e2e-only').toString('base64')}`, 'OCS-APIRequest': 'true', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filePath: `/Workshop/${name}`, templatePath: '', templateType: 'user' }),
-  });
-  expect(res.status, await res.clone().text()).toBe(200);
-  const id = String(((await res.json()) as { ocs: { data: { fileid: number } } }).ocs.data.fileid);
+  const id = await newFromTemplate(name);
   const page = await signedIn(browser, 'owner');
   await openInOffice(page, id);
   // The template has no slides at all.
@@ -273,10 +258,7 @@ test('New presentation: richdocuments’ empty template opens, takes a slide and
 
 test('an .odp: the shim says it can’t open it, cleanly', async ({ browser }) => {
   test.skip(BACKEND === 'collabora', 'Collabora edits .odp');
-  const zip = new JSZip();
-  zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
-  zip.file('content.xml', '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>');
-  const id = await uploadToWorkshop(`${unique('talk')}.odp`, Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
+  const id = await uploadToWorkshop(`${unique('talk')}.odp`, await makeOdp());
   const page = await signedIn(browser, 'owner');
   await page.goto(`${NC}/apps/files/files/${id}?dir=/Workshop&openfile=true`);
   await expect(page.getByText("can't open .odp files yet")).toBeVisible({ timeout: 60_000 });
@@ -290,7 +272,7 @@ for (const [kind, name, make] of [
   test(`Nextcloud draws a ${kind} thumbnail through the backend's convert-to`, async () => {
     const id = await uploadToWorkshop(`${unique('preview')}-${name}`, await make());
     const res = await eventually(
-      () => fetch(`${NC}/index.php/core/preview?fileId=${id}&x=256&y=256&a=1`, { headers: { Authorization: `Basic ${Buffer.from('owner:wordcraft-e2e-only').toString('base64')}` } }),
+      () => fetch(`${NC}/index.php/core/preview?fileId=${id}&x=256&y=256&a=1`, { headers: { Authorization: auth('owner') } }),
       (r) => r.status === 200,
       'a preview',
       60_000,

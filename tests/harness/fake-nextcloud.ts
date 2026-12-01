@@ -1,5 +1,5 @@
 // A stand-in for Nextcloud + richdocuments, for fast browser tests of the shim without the
-// compose stack: the WOPI endpoints richdocuments 10.3.2 serves (with its proof-key check and
+// compose stack: the WOPI endpoints richdocuments 12.0.2 serves (with its proof-key check and
 // its 409 on a stale X-COOL-WOPI-Timestamp), and a page that frames the editor the way
 // richdocuments' Office.vue does (hidden form POST, postMessage protocol). The real thing is
 // tested by tests/e2e against compose; this keeps the editor integration testable anywhere.

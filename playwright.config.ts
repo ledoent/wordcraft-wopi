@@ -1,4 +1,4 @@
-// The compose suite: real Nextcloud 33 + richdocuments 10.3.2 (compose/compose.yaml) with
+// The compose suite: real Nextcloud 35 + richdocuments 12.0.2 (compose/compose.yaml) with
 // BACKEND=collabora or BACKEND=wordcraft. Start the stack first: bash compose/up.sh <backend>.
 import { defineConfig } from '@playwright/test';
 

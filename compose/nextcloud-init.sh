@@ -5,9 +5,9 @@
 # hostnames, plus the users and shares the E2E suite needs.
 set -euo pipefail
 
-RICHDOCUMENTS_VERSION=10.3.2
+RICHDOCUMENTS_VERSION=12.0.2
 RICHDOCUMENTS_URL="https://github.com/nextcloud-releases/richdocuments/releases/download/v${RICHDOCUMENTS_VERSION}/richdocuments-v${RICHDOCUMENTS_VERSION}.tar.gz"
-RICHDOCUMENTS_SHA256=f885f4b440df2c3ab6470ff4dbf7c371319f2dde709fd682a5d75fb1e1099030
+RICHDOCUMENTS_SHA256=5deacee4fa1bb8eb7068e86c6dadbdaf0e44f8c79df0298a2254f562e3ed949b
 PASSWORD=wordcraft-e2e-only
 
 occ() { su -s /bin/sh www-data -c "php /var/www/html/occ $(printf '%q ' "$@")"; }
@@ -18,7 +18,8 @@ for _ in $(seq 1 120); do
 done
 occ status --output=json | grep -q '"installed":true'
 
-# richdocuments, pinned: the app store's generic endpoint has served NC32 releases to NC33 before.
+# richdocuments, pinned: each release line fits exactly one Nextcloud major (12.x is NC 35 only), and
+# the app store's generic endpoint has served the previous major's release before.
 if [ "$(occ config:app:get richdocuments installed_version 2>/dev/null || true)" != "$RICHDOCUMENTS_VERSION" ]; then
   tmp=$(mktemp)
   curl -fsSL "$RICHDOCUMENTS_URL" -o "$tmp"

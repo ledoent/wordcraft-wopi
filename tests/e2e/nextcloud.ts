@@ -1,4 +1,4 @@
-// Helpers for the compose suite: real Nextcloud 33 + richdocuments 10.3.2, with BACKEND=collabora
+// Helpers for the compose suite: real Nextcloud 35 + richdocuments 12.0.2, with BACKEND=collabora
 // (the baseline) or BACKEND=wordcraft (the shim). The same tests run against both.
 import { expect, type Browser, type Page } from '@playwright/test';
 import { documentText, editorCall, makeDocx, makeOdp, makePptx, makeXlsx, typeIntoCell, typeIntoCellChecked } from '../e2e-fake/helpers.js';

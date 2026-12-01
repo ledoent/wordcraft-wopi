@@ -1,6 +1,6 @@
 // The shim's side of WOPI: every call to Nextcloud is made here, server-side, signed with the
 // proof key. Browsers never see a WOPI URL's response and never call Nextcloud's WOPI endpoints.
-// Request shapes follow richdocuments 10.3.2 lib/Controller/WopiController.php and what coolwsd
+// Request shapes follow richdocuments 12.0.2 lib/Controller/WopiController.php and what coolwsd
 // sends (wsd/wopi/WopiStorage.cpp).
 
 import type { ProofKeys } from './proof.js';

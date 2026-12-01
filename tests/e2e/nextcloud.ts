@@ -3,8 +3,11 @@
 import { expect, type Browser, type Page } from '@playwright/test';
 import { documentText, editorCall, makeDocx, makeOdp, makePptx, makeXlsx, typeIntoCell, typeIntoCellChecked } from '../e2e-fake/helpers.js';
 
-export const NC = 'http://nextcloud.localhost:8080';
-export const PASSWORD = 'wordcraft-e2e-only';
+// The compose stack by default. NC_URL, OFFICE_URL and NC_PASSWORD point the same suite at another
+// Nextcloud (a restore drill, say) that has compose/test-accounts.sh's accounts and Workshop share.
+export const NC = process.env.NC_URL ?? 'http://nextcloud.localhost:8080';
+export const OFFICE = process.env.OFFICE_URL ?? 'http://office.localhost:8080';
+export const PASSWORD = process.env.NC_PASSWORD ?? 'wordcraft-e2e-only';
 export const BACKEND = (process.env.BACKEND ?? 'wordcraft') as 'wordcraft' | 'collabora';
 export { documentText, editorCall, makeDocx, makeOdp, makePptx, makeXlsx, typeIntoCell, expect };
 

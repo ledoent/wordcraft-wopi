@@ -8,6 +8,7 @@ import {
   BACKEND,
   editorCall,
   NC,
+  OFFICE,
   eventually,
   expect,
   focusDocument,
@@ -31,7 +32,7 @@ import {
 } from './nextcloud.js';
 
 test('richdocuments sees the backend: discovery, capabilities and a working connection', async () => {
-  const caps = await (await fetch('http://office.localhost:8080/hosting/capabilities')).json();
+  const caps = await (await fetch(`${OFFICE}/hosting/capabilities`)).json();
   if (BACKEND === 'wordcraft') expect(caps.productName).toBe('WordCraft');
   else expect(caps.productName).toMatch(/Collabora/);
 });

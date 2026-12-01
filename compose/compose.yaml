@@ -52,6 +52,7 @@ services:
       redis: { condition: service_started }
     volumes:
       - ./nextcloud-init.sh:/opt/wordcraft-wopi/nextcloud-init.sh:ro
+      - ./test-accounts.sh:/opt/wordcraft-wopi/test-accounts.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H 'Host: nextcloud.localhost:8080' http://localhost/status.php | grep -q '\"installed\":true'"]
       interval: 3s

@@ -5,6 +5,7 @@
 
 import { createEditor, type CraftEditor } from 'craft-collab-embed';
 import { gatedWebSocket, SaveGate, type Upload } from './save-gate.js';
+import { storable } from './storable.js';
 
 interface Config {
   kind: 'edit' | 'unsupported' | 'error';
@@ -107,7 +108,8 @@ async function run(): Promise<void> {
   const reopen = () => location.replace(`/browser/wc/reopen/${encodeURIComponent(sid)}`);
 
   // Saves go to the shim; it answers what happened to them.
-  async function upload(file: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
+  async function upload(handed: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
+    const file = storable(handed, { baseFileName: cfg.baseFileName! });
     if (!editing) return downloadLocally(file);
     // An export or a copy in another format never goes near the file: download it.
     if (!file.saveAs && file.name.split('.').pop()?.toLowerCase() !== cfg.ext) return downloadLocally(file);

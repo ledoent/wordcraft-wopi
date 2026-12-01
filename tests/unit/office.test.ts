@@ -222,11 +222,34 @@ describe('opening', () => {
     expect(state.files.get('ocx:42')!.app).toBe('sheets');
   });
 
-  it('copies a new document’s template into it before opening (as coolwsd does), when it is the file’s own format', async () => {
+  it('keeps a file Nextcloud already made from a template of its own format, without copying it again', async () => {
     nc.info.set('t', { TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/9?access_token=tt' });
+    nc.content = await docx('from the .dotx'); // Nextcloud writes the template's bytes into the new file
+    const { session } = await open('t');
+    expect(nc.puts).toHaveLength(0);
+    expect(new TextDecoder().decode(await office.contents(session.sid))).toContain('from the .dotx');
+  });
+
+  it('fills an empty new file from its template (as coolwsd does), when the template is the file’s own format', async () => {
+    nc.info.set('t', { TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/9?access_token=tt' });
+    nc.content = new Uint8Array();
     await open('t');
     expect(nc.puts).toHaveLength(1);
     expect(nc.puts[0]!.opts.isModifiedByUser).toBe(false);
+  });
+
+  it('refuses a new file that still holds another format’s template, saying so rather than calling it damaged', async () => {
+    nc.info.set('o', { BaseFileName: 'Letter.docx', TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/5?access_token=tt' });
+    nc.content = await odt('text-template'); // a user's .ott, chosen for a new .docx
+    await expect(open('o')).rejects.toThrow(/made from a template in another format, which WordCraft can't convert to \.docx/);
+    expect(nc.puts).toHaveLength(0);
+  });
+
+  it('opens a new .odt made from a .ott: the same package under a template type', async () => {
+    nc.info.set('o', { BaseFileName: 'Letter.odt', TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/5?access_token=tt' });
+    nc.content = await odt('text-template');
+    expect((await open('o')).session.ext).toBe('odt');
+    expect(nc.puts).toHaveLength(0);
   });
 
   it('keeps richdocuments’ own blank file when the named template is ODF (a blank New spreadsheet names spreadsheet.ots)', async () => {
@@ -243,7 +266,7 @@ describe('opening', () => {
     nc.info.set('e', { BaseFileName: 'From template.docx', Size: 0, TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/4?access_token=tt' });
     nc.content = new Uint8Array();
     nc.template = odt();
-    await expect(open('e')).rejects.toThrow(/template isn't a \.docx file/);
+    await expect(open('e')).rejects.toThrow(/made from a template in another format/);
     expect(nc.puts).toHaveLength(0);
   });
 

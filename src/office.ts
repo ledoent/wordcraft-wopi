@@ -134,20 +134,20 @@ export class Office {
     const role: Role = info.UserCanWrite && !req.readonly && !isVersion ? 'edit' : 'view';
     const tokenTtl = tokenExpiry(req.accessTokenTtl, this.now());
 
-    // New files: richdocuments names a template to fill the file from (TemplateSource, sent on
-    // the first open only), and coolwsd converts it into the file's format. The editors can't
-    // convert, so only a template already in that format is copied in (.dotx into .docx, say).
-    // A blank New document, spreadsheet or presentation names an ODF template (.ott, .ots,
-    // .otp), but richdocuments has already written its own blank file of the right format, which
-    // stays.
+    // New files: richdocuments names the template a file was made from (TemplateSource, sent on
+    // the first open only) so that coolwsd can convert it into the file's format. Nextcloud has
+    // already written the template's bytes into the file (or, for a blank New file, richdocuments'
+    // own blank in the right format), so a file already in its format stays as it is. The editors
+    // can't convert: a file still holding another format's template (a .ott made into a .docx) is
+    // refused. Only an empty file is filled, and only from a template already in its format.
     if (info.TemplateSource && role === 'edit') {
-      const bytes = await this.wopi.getTemplate(info.TemplateSource);
-      if (sniffFormat(bytes) === ext) {
-        const put = await this.wopi.putFile(src, req.accessToken, bytes, { isModifiedByUser: false });
+      const current = await this.wopi.getFile(src, req.accessToken);
+      if (sniffFormat(current) !== ext) {
+        const template = current.length === 0 ? await this.wopi.getTemplate(info.TemplateSource) : null;
+        if (!template || sniffFormat(template) !== ext) throw new OpenRefused(`This file was made from a template in another format, which WordCraft can't convert to .${ext}. Start from a blank file, or from a .${ext} template.`);
+        const put = await this.wopi.putFile(src, req.accessToken, template, { isModifiedByUser: false });
         if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
         info = await this.wopi.checkFileInfo(src, req.accessToken);
-      } else if (!info.Size) {
-        throw new OpenRefused(`This file's template isn't a .${ext} file, and WordCraft can't convert it. Start from a blank file, or from a .${ext} template.`);
       }
     }
 

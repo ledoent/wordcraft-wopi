@@ -5,6 +5,13 @@
 // before the page has stored anything. The relay believes it and won't ask again, so a failed
 // upload would look saved. The page passes the SDK a WebSocket class whose `send` routes `Saved`
 // through this gate: it goes out only once the upload of the bytes it belongs to succeeded.
+//
+// A save no `Saved` follows is the person's own (Ctrl+S, the File menu, an export). Its bytes hold
+// everything the editor shows, including the last keystrokes, which may not have reached the relay
+// yet. Stored with the revision the relay has, the file would be ahead of the room; if that page
+// then closed, those keystrokes would never reach the room, and the next autosave (from whoever
+// opens the file next) would take them back out of Nextcloud. So such a save is uploaded only once
+// the editor's own edits have reached the relay, with the revision that includes them.
 
 export interface Upload {
   bytes: ArrayBuffer;
@@ -27,6 +34,8 @@ export class SaveGate {
     private readonly upload: UploadFn,
     /** The editor's current revision (its last collab status). */
     private readonly currentRev: () => number,
+    /** Resolves once the relay has this editor's own edits (or after a time limit). */
+    private readonly settled: () => Promise<void> = async () => {},
   ) {}
 
   /** The editor handed over a file (autosave, Ctrl+S, an export). */
@@ -40,13 +49,14 @@ export class SaveGate {
     return this.last;
   }
 
-  /** Upload the waiting save now, with the editor's current revision. */
+  /** No `Saved` claimed the waiting save: upload it once the relay has this editor's edits, with the
+   * revision then. */
   private flushWaiting(): void {
     const w = this.waiting;
     if (!w) return;
     this.waiting = null;
     clearTimeout(w.timer);
-    w.start(this.currentRev());
+    void this.settled().then(() => w.start(this.currentRev()));
   }
 
   /** The editor sent `Saved{rev}`; `release` sends it to the relay. */

@@ -209,7 +209,7 @@ async function run(): Promise<void> {
     return upload({ bytes, name: name.endsWith(`.${cfg.ext}`) ? name : cfg.baseFileName!, saveAs: false }, currentRev, { reason, force });
   }
 
-  const gate = new SaveGate((file, rev) => upload(file, rev), () => currentRev);
+  const gate = new SaveGate((file, rev) => upload(file, rev), () => currentRev, () => settled());
 
   // `collab.WebSocket` is a CollabLink option the SDK's typings leave out (craft-collab-embed.js:493).
   type Options = NonNullable<Parameters<typeof createEditor>[1]>;

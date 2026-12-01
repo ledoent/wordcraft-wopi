@@ -1,5 +1,5 @@
 import { test } from '@playwright/test';
-import { eventually, expect, focusDocument, makeDocx, messages, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, makeDocx, messages, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
 
 test('opens like Collabora: Frame_Ready, then Document_Loaded, every WOPI call proof-signed', async ({ page }) => {
   const id = await upload('Plan.docx', await makeDocx(['Hello from the fixture']));
@@ -33,6 +33,30 @@ test('✕ saves first, then asks Nextcloud to close', async ({ page }) => {
   await page.frameLocator('iframe[name="office"]').locator('#wc-close').click();
   await waitForMessage(page, 'UI_Close');
   expect((await stored(id)).text).toContain('typed then closed');
+});
+
+test('Ctrl+S then closing at once loses nothing: the next person’s autosave doesn’t take the last words back', async ({ browser }) => {
+  // The editor's Ctrl+S hands over everything it shows, even keystrokes the relay hasn't got yet.
+  // Stored before they reach the room, they were lost from it when the tab closed, and the next
+  // person's autosave wrote the shorter room over the file (3 runs in 4, before the fix).
+  const id = await upload('Quick.docx', await makeDocx(['Opening line']));
+  const a = await (await browser.newContext()).newPage();
+  await openDocument(a, id, await token(id));
+  await focusDocument(a);
+  await a.keyboard.press('Enter');
+  await a.keyboard.type('saved-then-closed-marker', { delay: 20 });
+  await a.keyboard.press('Control+s');
+  await eventually(() => stored(id), (f) => f.text.includes('saved-then-closed-marker'), 'the save', 30_000).catch(async (e) => {
+    const shows = await editorCall<string>(a, 'getText');
+    const status = await a.frameLocator('iframe[name="office"]').locator('#wc-status').textContent();
+    throw new Error(`${(e as Error).message.slice(0, 80)}… The editor shows ${JSON.stringify(shows)}, status ${JSON.stringify(status)}, file ${JSON.stringify((await stored(id)).text)}`);
+  });
+  await a.close();
+  const b = await (await browser.newContext()).newPage();
+  await openDocument(b, id, await token(id));
+  await b.waitForTimeout(5000); // past the longest autosave delay
+  expect(await editorCall<string>(b, 'getText')).toContain('saved-then-closed-marker');
+  expect((await stored(id)).text).toContain('saved-then-closed-marker');
 });
 
 test('two editors type at once; the file has both', async ({ browser }) => {

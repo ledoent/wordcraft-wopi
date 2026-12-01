@@ -30,14 +30,29 @@ describe('SaveGate', () => {
     expect(release).not.toHaveBeenCalled();
   });
 
-  it('uploads a save that no Saved follows (Ctrl+S) with the current revision', async () => {
+  it('uploads a save that no Saved follows (Ctrl+S) once the relay has this editor’s edits, with the revision then', async () => {
     vi.useFakeTimers();
     const upload = vi.fn(async () => true);
-    const gate = new SaveGate(upload, () => 12);
+    let rev = 12;
+    let arrived!: () => void;
+    const gate = new SaveGate(upload, () => rev, () => new Promise<void>((r) => (arrived = r)));
     void gate.onSave(file());
-    expect(upload).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);
-    expect(upload).toHaveBeenCalledWith(expect.anything(), 12);
+    // No Saved came, but the last keystrokes are still on their way to the relay.
+    expect(upload).not.toHaveBeenCalled();
+    rev = 14;
+    arrived();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(upload).toHaveBeenCalledWith(expect.anything(), 14);
     vi.useRealTimers();
+  });
+
+  it('uploads the relay’s own save at its Saved revision, without waiting', async () => {
+    const upload = vi.fn(async () => true);
+    const gate = new SaveGate(upload, () => 1, () => new Promise<void>(() => {}));
+    void gate.onSave(file());
+    gate.onSaved(9, () => {});
+    await flush();
+    expect(upload).toHaveBeenCalledWith(expect.anything(), 9);
   });
 });

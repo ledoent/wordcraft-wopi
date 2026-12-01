@@ -41,7 +41,8 @@ Nextcloud ─▶ :9980      /hosting/discovery, /hosting/capabilities, /cool/con
   autosaves, and this server writes that save to Nextcloud with `PutFile`.
 - **Only what reached Nextcloud counts as saved.** The editor reports a save to the relay before the upload has
   finished. The host page holds that report back until this server confirms the `PutFile`
-  ([host/save-gate.ts](host/save-gate.ts)).
+  ([host/save-gate.ts](host/save-gate.ts)). A save the person makes (Ctrl+S, the File menu) is stored only once
+  the relay has their last keystrokes, so the file is never ahead of the room.
 - **Conflicts work like Collabora's.** Every save carries the file's last-known modified time. If the file was
   changed elsewhere (desktop sync, WebDAV), Nextcloud refuses the save and everyone in the document chooses between
   *Keep my version* and *Load the other version*.

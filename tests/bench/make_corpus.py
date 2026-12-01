@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The fidelity corpus: documents and workbooks with the features a round trip can lose.
+"""The fidelity corpus: documents, a workbook and a deck with the features a round trip can lose.
 
-    pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5
+    pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5 python-pptx==1.0.2
     python3 tests/bench/make_corpus.py test-results/corpus
 
 Generated, not committed: no binaries in the repository.
 """
+import io
 import struct
 import sys
 import zlib
@@ -28,6 +29,11 @@ from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Font, PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.util import Inches
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "test-results/corpus")
 out.mkdir(parents=True, exist_ok=True)
@@ -87,14 +93,11 @@ d.add_paragraph("Prices exclude tax.")
 d.save(out / "table.docx")
 
 # 3. An inline picture
-img = out / "_picture.png"
-img.write_bytes(png(240, 120))
 d = Document()
 d.add_paragraph("A picture follows.")
-d.add_picture(str(img), width=Inches(3))
+d.add_picture(io.BytesIO(png(240, 120)), width=Inches(3))
 d.add_paragraph("And text after it.")
 d.save(out / "picture.docx")
-img.unlink()
 
 # 4. Comments
 d = Document()
@@ -214,5 +217,39 @@ chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=
 chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=4))
 ws.add_chart(chart, "F2")
 wb.save(out / "budget.xlsx")
+
+# 9. A deck: title and bullet layouts, speaker notes, a table, a picture, a text box, a shape, a chart
+prs = Presentation()
+s = prs.slides.add_slide(prs.slide_layouts[0])
+s.shapes.title.text = "Quarterly review"
+s.placeholders[1].text = "Ledo pilot, November"
+s = prs.slides.add_slide(prs.slide_layouts[1])
+s.shapes.title.text = "Goals"
+body = s.placeholders[1].text_frame
+body.text = "Ship the pilot"
+p = body.add_paragraph()
+p.text = "Measure memory"
+p.level = 1
+p = body.add_paragraph()
+p.text = "Write the report"
+s.notes_slide.notes_text_frame.text = "Mention the memory numbers here."
+s = prs.slides.add_slide(prs.slide_layouts[5])
+s.shapes.title.text = "Budget"
+table = s.shapes.add_table(3, 3, Inches(1), Inches(2), Inches(6), Inches(1.5)).table
+for r, row in enumerate([("Item", "Monthly", "Notes"), ("VPS-2", "$10", "4 vCore"), ("Backups", "$2", "B2")]):
+    for c, v in enumerate(row):
+        table.cell(r, c).text = v
+s = prs.slides.add_slide(prs.slide_layouts[6])
+s.shapes.add_picture(io.BytesIO(png(240, 120)), Inches(1), Inches(1), width=Inches(3))
+s.shapes.add_textbox(Inches(5), Inches(1), Inches(3), Inches(1)).text_frame.text = "A caption beside the picture."
+s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(1), Inches(4), Inches(4), Inches(1)).text_frame.text = "Call to action"
+s = prs.slides.add_slide(prs.slide_layouts[5])
+s.shapes.title.text = "Memory"
+data = CategoryChartData()
+data.categories = ["Idle", "Five documents"]
+data.add_series("Collabora", (547, 771))
+data.add_series("WordCraft", (103, 92))
+s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.5), Inches(8), Inches(5), data)
+prs.save(out / "deck.pptx")
 
 print("\n".join(sorted(p.name for p in out.iterdir())))

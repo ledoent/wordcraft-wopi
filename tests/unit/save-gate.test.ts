@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SaveGate, type Upload } from '../../host/save-gate.js';
+import { storable } from '../../host/storable.js';
 
 const file = (name = 'Plan.docx'): Upload => ({ bytes: new ArrayBuffer(4), name, saveAs: false });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -18,6 +19,41 @@ describe('SaveGate', () => {
     finish(true);
     await flush();
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('holds Craft Slides’ Saved while its .deckcraft is converted and the .pptx uploaded', async () => {
+    let converted!: (b: ArrayBuffer) => void;
+    const uploaded: string[] = [];
+    // The host page's upload: convert first (storable), then send.
+    const gate = new SaveGate(async (f, _rev) => {
+      const out = await storable(f, { baseFileName: 'Deck.pptx', pptx: () => new Promise<ArrayBuffer>((r) => (converted = r)) });
+      uploaded.push(out.name);
+      return true;
+    }, () => 1);
+    const release = vi.fn();
+    void gate.onSave(file('deck.deckcraft'));
+    gate.onSaved(4, release);
+    await flush();
+    expect(release).not.toHaveBeenCalled();
+    converted(new ArrayBuffer(8));
+    await flush();
+    await flush();
+    expect(uploaded).toEqual(['Deck.pptx']);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('uploads nothing and holds Saved when Craft Slides can’t export the .pptx', async () => {
+    const uploaded: string[] = [];
+    const gate = new SaveGate(async (f, _rev) => {
+      const out = await storable(f, { baseFileName: 'Deck.pptx', pptx: () => Promise.reject(new Error('call timed out')) });
+      uploaded.push(out.name);
+      return true;
+    }, () => 1);
+    const release = vi.fn();
+    expect(await Promise.all([gate.onSave(file('deck.deckcraft')), gate.onSaved(4, release)]).then(([ok]) => ok)).toBe(false);
+    await flush();
+    expect(uploaded).toEqual([]);
+    expect(release).not.toHaveBeenCalled();
   });
 
   it('drops Saved when the upload fails, so the relay asks again', async () => {

@@ -110,6 +110,7 @@ describe('messages', () => {
   it('lists what the installed editors open', () => {
     expect(editableList(new Set(['docs']))).toBe('.docx and .odt');
     expect(editableList(new Set(['docs', 'sheets']))).toBe('.docx, .odt and .xlsx');
+    expect(editableList(new Set(['docs', 'sheets', 'slides']))).toBe('.docx, .odt, .xlsx and .pptx');
     expect(unsupportedMessage('ods', new Set(['docs', 'sheets']))).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
   });
 });

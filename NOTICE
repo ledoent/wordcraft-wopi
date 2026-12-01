@@ -2,17 +2,19 @@ wordcraft-wopi
 Copyright 2026 Ledo Enterprises
 
 This product is a WOPI client for Nextcloud's richdocuments app. It serves, unmodified, the
-web builds of Craft Docs and Craft Sheets from the Craft Collab Suite
+web builds of Craft Docs, Craft Sheets and Craft Slides from the Craft Collab Suite
 (https://github.com/hossamTahaHussein/craft-collab-suite), which are based on WordCraft
-(https://github.com/storytold/wordcraft) and GridCraft (https://github.com/storytold/gridcraft)
-by the ArtCraft team. All are dual-licensed MIT OR Apache-2.0. "ArtCraft" and its logos are trademarks of the
+(https://github.com/storytold/wordcraft), GridCraft (https://github.com/storytold/gridcraft) and
+DeckCraft (https://github.com/storytold/deckcraft) by the ArtCraft team. All are dual-licensed
+MIT OR Apache-2.0. "ArtCraft" and its logos are trademarks of the
 ArtCraft team and are not used in this product's name.
 
 It depends on craft-collab-embed (https://github.com/hossamTahaHussein/craft-collab-embed),
 MIT OR Apache-2.0, through the fork at https://github.com/ledoent/craft-collab-embed.
 
-Its container image also contains upstream WordCraft's command-line tool
-(https://github.com/storytold/wordcraft/releases), MIT OR Apache-2.0, for thumbnails and PDF.
+Its container image also contains the command-line tools of upstream WordCraft
+(https://github.com/storytold/wordcraft/releases) and DeckCraft
+(https://github.com/storytold/deckcraft/releases), MIT OR Apache-2.0, for thumbnails and PDF.
 
 The editors bundle fonts under the SIL Open Font License; their licence files ship with them in
 editor/<app>/.

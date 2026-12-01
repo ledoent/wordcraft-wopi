@@ -3,7 +3,7 @@
 import JSZip from 'jszip';
 import type { Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, typeIntoCellChecked, upload, waitForMessage, wopiLog, NC, OFFICE, test } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, holdAutosaves, makeXlsx, openDocument, stored, token, typeIntoCell, typeIntoCellChecked, upload, waitForMessage, wopiLog, NC, OFFICE, test } from './helpers.js';
 
 /** Type into an empty cell (two rows below the last used one) and commit it: checked through the
  * editor's API (and typed again if keystrokes were lost), unless `checked` is false. */
@@ -34,8 +34,7 @@ test('Ctrl+S in Craft Sheets is the page’s: the editor never sees it, and the 
   // The page cancels Ctrl+S in the editor's frame before Craft Sheets' own handler can run.
   const editorFrame = page.frames().find((f) => f.url().includes('/browser/wc/editor/sheets/'))!;
   expect(await editorFrame.evaluate(() => !window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })))).toBe(true);
-  // Autosave would store the edit anyway: hold its uploads back, so only Ctrl+S can.
-  await page.route('**/api/session/*/save', (route) => (route.request().headers()['x-save-reason'] === 'autosave' ? route.abort() : route.continue()));
+  await holdAutosaves(page); // autosave would store the edit anyway
   await typeInEmptyCell(page, 'ctrlsmark');
   await page.waitForTimeout(4000); // past the longest autosave delay
   expect((await stored(id)).text).not.toContain('ctrlsmark');
@@ -95,5 +94,5 @@ test('an .ods gets the "not supported yet" message: Craft Sheets would save it a
   const id = await upload('Scores.ods', Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
   await page.goto(`${NC}/open.html?file=${id}&token=${await token(id)}&office=${encodeURIComponent(OFFICE)}`);
   const resp = await waitForMessage(page, 'Action_Load_Resp', { success: false });
-  expect(String((resp as { Values: { errorMsg: string } }).Values.errorMsg)).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
+  expect(String((resp as { Values: { errorMsg: string } }).Values.errorMsg)).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt, .xlsx and .pptx files.");
 });

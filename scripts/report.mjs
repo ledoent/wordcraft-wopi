@@ -24,6 +24,7 @@ const median = (xs) => {
 const SCENARIOS = [
   ['oneEditor', 'One editor'],
   ['oneWorkbook', 'One workbook'],
+  ['oneDeck', 'One deck'],
   ['fiveEditorsOneDoc', 'Five editors, one document'],
   ['fiveDocs', 'Five documents'],
 ];
@@ -66,6 +67,11 @@ const families = [
     match: /\.xlsx$/,
     counts: [['sheets', 'Sheets'], ['cells', 'Cells'], ['formulas', 'Formulas'], ['merges', 'Merged ranges'], ['conditionalFormats', 'Conditional formats'], ['validations', 'Validations'], ['names', 'Names'], ['charts', 'Charts'], ['comments', 'Comments'], ['frozenPanes', 'Frozen panes']],
   },
+  {
+    title: 'Presentations',
+    match: /\.pptx$/,
+    counts: [['slides', 'Slides'], ['tables', 'Tables'], ['pictures', 'Pictures'], ['charts', 'Charts'], ['notes', 'Slides with notes']],
+  },
 ];
 const files = [...new Set(backends.flatMap((b) => Object.keys(fidelity[b]?.files ?? {})))].sort();
 for (const family of families) {
@@ -88,6 +94,6 @@ for (const family of families) {
 }
 lines.push(
   '',
-  'Each round trip opens the file, adds one word (at the end of a document, in an empty cell of a workbook) and saves, so a few changed pixels are expected; the added cell is left out of the workbook counts. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.',
+  'Each round trip opens the file, adds one word (at the end of a document, in an empty cell of a workbook, on the first slide of a deck) and saves, so a few changed pixels are expected; the added word is left out of what is compared. Page renders all come from one renderer, Collabora\'s convert-to, so the comparison measures each backend\'s saved file, not its renderer.',
 );
 console.log(lines.join('\n'));

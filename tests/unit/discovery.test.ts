@@ -27,10 +27,20 @@ describe('discovery', () => {
     expect(new Set(RICHDOCUMENTS_MIMETYPES)).toEqual(new Set(every));
   });
 
-  it('sends what an editor edits (.docx, .odt, .xlsx) to the editor page, everything else to the unsupported page', () => {
+  it('sends what an editor edits (.docx, .odt, .xlsx, .pptx) to the editor page, everything else to the unsupported page', () => {
     for (const m of every) expect(urlsrc(m), m).toBe(Object.hasOwn(EDITABLE, m) ? 'https://office.example/browser/wc/edit?' : 'https://office.example/browser/wc/unsupported?');
     expect(urlsrc(XLSX)).toBe('https://office.example/browser/wc/edit?');
-    for (const m of ['application/vnd.oasis.opendocument.spreadsheet', 'text/csv', 'application/vnd.ms-excel.sheet.macroEnabled.12', 'application/vnd.ms-excel']) {
+    expect(urlsrc('application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBe('https://office.example/browser/wc/edit?');
+    for (const m of [
+      'application/vnd.oasis.opendocument.spreadsheet',
+      'text/csv',
+      'application/vnd.ms-excel.sheet.macroEnabled.12',
+      'application/vnd.ms-excel',
+      'application/vnd.oasis.opendocument.presentation',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+      'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+    ]) {
       expect(urlsrc(m), m).toBe('https://office.example/browser/wc/unsupported?');
     }
   });

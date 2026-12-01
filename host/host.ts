@@ -107,9 +107,25 @@ async function run(): Promise<void> {
 
   const reopen = () => location.replace(`/browser/wc/reopen/${encodeURIComponent(sid)}`);
 
-  // Saves go to the shim; it answers what happened to them.
+  // Saves go to the shim; it answers what happened to them. For the editor's own saves this runs
+  // inside the save gate's upload (after `Saved{rev}` is known, before it is let through), so a
+  // Craft Slides save exported as .pptx here is still the save that `Saved` waits for. saveNow (✕,
+  // restore, Ctrl+S) calls it too.
   async function upload(handed: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
-    const file = storable(handed, { baseFileName: cfg.baseFileName! });
+    let file: Upload;
+    try {
+      file = await storable(handed, {
+        baseFileName: cfg.baseFileName!,
+        pptx: async () => {
+          say('Saving…');
+          return (await editor.getDocument('pptx')).blob.arrayBuffer();
+        },
+      });
+    } catch {
+      say('Not saved');
+      showBanner("The presentation couldn't be exported for saving; WordCraft keeps trying.");
+      return false;
+    }
     if (!editing) return downloadLocally(file);
     // An export or a copy in another format never goes near the file: download it.
     if (!file.saveAs && file.name.split('.').pop()?.toLowerCase() !== cfg.ext) return downloadLocally(file);
@@ -223,6 +239,8 @@ async function run(): Promise<void> {
     webgl: Boolean(cfg.webgl) || !('gpu' in navigator),
     guardUnload: false,
     readyTimeout: 120_000,
+    // Exporting a large deck or document (getDocument) can take longer than the SDK's 30 s default.
+    callTimeout: 120_000,
     title: cfg.baseFileName,
     ...(collab
       ? {
@@ -244,11 +262,12 @@ async function run(): Promise<void> {
   } as Options);
   $('wc-loading').remove();
 
-  // Ctrl+S in Craft Sheets is the page's to handle: while co-editing, Craft Sheets 2.0.0 has
-  // answered it with "no file system in the browser" (seen in CI) instead of handing the page the
-  // file. The editor runs in a same-origin frame, so the page hears the key first and saves
-  // through the API, as ✕ does.
-  if (cfg.app === 'sheets') {
+  // Ctrl+S in Craft Sheets and Craft Slides is the page's to handle. While co-editing, Craft Sheets
+  // 2.0.0 has answered it with "no file system in the browser" (seen in CI) instead of handing the
+  // page the file; Craft Slides hands over its own .deckcraft, to be exported again as .pptx and
+  // sent as an autosave even when nothing changed. The editor runs in a same-origin frame, so the
+  // page hears the key first and saves through the API, as ✕ does: one export, none if unchanged.
+  if (cfg.app === 'sheets' || cfg.app === 'slides') {
     const frame = $('wc-editor').querySelector('iframe');
     const onKey = (e: KeyboardEvent) => {
       // Plain Ctrl+S only: Ctrl+Shift+S and the like stay the editor's.

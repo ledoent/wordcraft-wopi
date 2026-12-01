@@ -46,7 +46,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
           labels: |
             org.opencontainers.image.title=wordcraft-wopi
-            org.opencontainers.image.description=A WOPI client that lets Nextcloud's richdocuments app open documents in WordCraft instead of Collabora Online
+            org.opencontainers.image.description=A WOPI client that lets Nextcloud's richdocuments app open documents, spreadsheets and presentations in the Craft editors (WordCraft, GridCraft, DeckCraft) instead of Collabora Online
             org.opencontainers.image.licenses=Apache-2.0
 
       # The smoke test runs the amd64 image before anything is pushed. Its layers go to the cache,

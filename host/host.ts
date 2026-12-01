@@ -249,7 +249,8 @@ async function run(): Promise<void> {
   if (cfg.app === 'sheets') {
     const frame = $('wc-editor').querySelector('iframe');
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+      // Plain Ctrl+S only: Ctrl+Shift+S and the like stay the editor's.
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
       e.preventDefault();
       e.stopImmediatePropagation();
       void saveNow('user').catch(() => say('Not saved'));

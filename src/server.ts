@@ -16,7 +16,7 @@ import { createRelay, type Relay } from 'craft-collab-embed/relay/server.mjs';
 import { loadConfig, type Config } from './config.js';
 import { ConvertError, Converter } from './convert.js';
 import { EventHub } from './events.js';
-import { APPS, editableList, unsupportedMessage, type App } from './mimetypes.js';
+import { APPS, editableList, extensionOf, unsupportedMessage, type App } from './mimetypes.js';
 import { Office, OpenRefused, type SaveReason } from './office.js';
 import { capabilities, discoveryXml, hostPage, type HostConfig } from './pages.js';
 import { ProofKeys } from './proof.js';
@@ -265,8 +265,7 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
     try {
       const src = wopi.parse(String(q.WOPISrc));
       const info = await wopi.checkFileInfo(src, String(body.access_token));
-      const ext = info.BaseFileName.includes('.') ? info.BaseFileName.split('.').pop()!.toLowerCase() : '';
-      message = unsupportedMessage(ext, apps);
+      message = unsupportedMessage(extensionOf(info.BaseFileName), apps);
       origin = String(info.PostMessageOrigin || origin);
     } catch {}
     return sendHost(reply, { kind: 'unsupported', message, postMessageOrigin: origin });

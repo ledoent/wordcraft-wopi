@@ -9,15 +9,18 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    paths: [Dockerfile, .dockerignore, '*.lock.json', .github/workflows/image.yml]
+    # package.json and the pnpm lockfile too: a dependency change is what could break the arm64 image.
+    paths: [Dockerfile, .dockerignore, '*.lock.json', package.json, pnpm-lock.yaml, .github/workflows/image.yml]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer pull request push cancels the older build; a publish is never cancelled, so every commit on main
+# gets its sha- tag.
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/ledoent/wordcraft-wopi

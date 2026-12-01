@@ -3,7 +3,8 @@
 # Nextcloud: richdocuments' wopi_url) and 9990 (public, for browsers: public_wopi_url).
 
 # The build stage runs on the builder's own platform: what it produces (JavaScript, the editor's static
-# files, production node_modules with no native addons) is the same for every target.
+# files, production node_modules with no native addons) is the same for every target. The last step
+# fails the build if a dependency ever brings a native addon, which would be built for the wrong platform.
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
 WORKDIR /src
 RUN corepack enable
@@ -15,7 +16,8 @@ RUN pnpm fetch-editor
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY host ./host
-RUN pnpm build && pnpm prune --prod
+RUN pnpm build && pnpm prune --prod \
+ && if find node_modules -name '*.node' | grep .; then echo 'native addon in node_modules' >&2; exit 1; fi
 
 # Upstream WordCraft's command line, for /cool/convert-to (thumbnails, PDF). Checksum-pinned.
 FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS cli

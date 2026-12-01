@@ -80,7 +80,8 @@ update would briefly run two relays on the same file. On SIGTERM the server flus
 For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap is:
 
 1. In the `collabora` Deployment, replace the image with `ghcr.io/ledoent/wordcraft-wopi`, pinned by digest (the
-   `image` workflow publishes `main` and `sha-<commit>` from every push to `main`, for amd64 and arm64). Set the
+   `image` workflow publishes `main` and `sha-<commit>` from every push to `main`, for amd64 and arm64;
+   `docker buildx imagetools inspect ghcr.io/ledoent/wordcraft-wopi:main` prints the digest). Set the
    variables above, and mount the proof key and a `DATA_DIR` volume. Keep the Service name `collabora`, and
    expose both `9980` and `9990`.
 2. Point the `office.ledoweb.com` Ingress at port **9990**. Port 9980 stays internal.

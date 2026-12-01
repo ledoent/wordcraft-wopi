@@ -1,12 +1,12 @@
 // Helpers for the compose suite: real Nextcloud 33 + richdocuments 10.3.2, with BACKEND=collabora
 // (the baseline) or BACKEND=wordcraft (the shim). The same tests run against both.
 import { expect, type Browser, type Page } from '@playwright/test';
-import { documentText, makeDocx, makeXlsx, typeIntoCell } from '../e2e-fake/helpers.js';
+import { documentText, editorCall, makeDocx, makeXlsx, typeIntoCell } from '../e2e-fake/helpers.js';
 
 export const NC = 'http://nextcloud.localhost:8080';
 export const PASSWORD = 'wordcraft-e2e-only';
 export const BACKEND = (process.env.BACKEND ?? 'wordcraft') as 'wordcraft' | 'collabora';
-export { documentText, makeDocx, makeXlsx, typeIntoCell, expect };
+export { documentText, editorCall, makeDocx, makeXlsx, typeIntoCell, expect };
 
 const auth = (user: string) => `Basic ${Buffer.from(`${user}:${PASSWORD}`).toString('base64')}`;
 

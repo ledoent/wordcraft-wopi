@@ -242,6 +242,25 @@ async function run(): Promise<void> {
   } as Options);
   $('wc-loading').remove();
 
+  // Ctrl+S in Craft Sheets is the page's to handle: while co-editing, Craft Sheets 2.0.0 has
+  // answered it with "no file system in the browser" (seen in CI) instead of handing the page the
+  // file. The editor runs in a same-origin frame, so the page hears the key first and saves
+  // through the API, as ✕ does.
+  if (cfg.app === 'sheets') {
+    const frame = $('wc-editor').querySelector('iframe');
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void saveNow('user').catch(() => say('Not saved'));
+    };
+    // The same function each time, so a window that is listened to twice (the frame keeps its
+    // window when it leaves the initial blank page) still saves once.
+    const listen = () => frame?.contentWindow?.addEventListener('keydown', onKey, true);
+    frame?.addEventListener('load', listen);
+    listen();
+  }
+
   editor.addEventListener('save', (event) => {
     const { name, bytes, saveAs } = (event as CustomEvent<Upload>).detail;
     void gate.onSave({ name, bytes, saveAs });

@@ -58,7 +58,7 @@ export async function stored(fileId: string): Promise<{ bytes: Buffer; mtime: st
   return { bytes, mtime: r.mtime, text: await documentText(bytes).catch(() => '') };
 }
 
-export async function wopiLog(): Promise<Array<{ method: string; path: string; override?: string; status: number; proof: string; timestamp?: string }>> {
+export async function wopiLog(): Promise<Array<{ method: string; path: string; override?: string; status: number; proof: string; timestamp?: string; autosave?: string }>> {
   return (await fetch(`${NC}/test/log`)).json() as never;
 }
 
@@ -88,6 +88,17 @@ export async function focusDocument(page: Page): Promise<void> {
   const box = (await page.locator('iframe').boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.45);
   await page.keyboard.press('Control+End');
+}
+
+/** Call the editor's API (craft-collab-embed's CraftEditor) in the shim's host page, wherever
+ * Nextcloud framed it. */
+export function editorCall<T>(page: Page, fn: string, ...args: unknown[]): Promise<T> {
+  const host = page.frames().find((f) => f.url().includes('/browser/wc/'));
+  if (!host) throw new Error('no shim host page in this tab');
+  return host.evaluate(
+    ([f, a]) => (window as unknown as { wordcraftWopi: { editor: Record<string, (...x: unknown[]) => Promise<unknown>> } }).wordcraftWopi.editor[f as string]!(...(a as unknown[])),
+    [fn, args] as const,
+  ) as Promise<T>;
 }
 
 /** Type `text` into the selected spreadsheet cell and commit it (Collabora Calc and Craft Sheets). */

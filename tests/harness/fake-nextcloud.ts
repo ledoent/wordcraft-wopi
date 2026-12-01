@@ -31,7 +31,7 @@ interface Token {
 
 const files = new Map<string, StoredFile>();
 const tokens = new Map<string, Token>();
-const log: Array<{ method: string; path: string; override?: string; status: number; proof: 'valid' | 'invalid' | 'none'; timestamp?: string }> = [];
+const log: Array<{ method: string; path: string; override?: string; status: number; proof: 'valid' | 'invalid' | 'none'; timestamp?: string; autosave?: string }> = [];
 let nextId = 100;
 let proofKey: { modulus: string; exponent: string; oldmodulus: string; oldexponent: string } | null = null;
 let clockUs = Date.parse('2026-11-30T10:00:00Z') * 1000;
@@ -134,7 +134,15 @@ const server = createServer(async (req, res) => {
   const contents = Boolean(m[2]);
   const token = url.searchParams.get('access_token') ?? '';
   const record = (status: number, proof: 'valid' | 'invalid' | 'none') =>
-    log.push({ method: req.method!, path, override: req.headers['x-wopi-override'] as string | undefined, status, proof, timestamp: req.headers['x-cool-wopi-timestamp'] as string | undefined });
+    log.push({
+      method: req.method!,
+      path,
+      override: req.headers['x-wopi-override'] as string | undefined,
+      status,
+      proof,
+      timestamp: req.headers['x-cool-wopi-timestamp'] as string | undefined,
+      autosave: req.headers['x-cool-wopi-isautosave'] as string | undefined,
+    });
 
   // WOPIMiddleware: with a proof key in discovery, every request must prove itself.
   if (!proofKey) await loadProofKey();

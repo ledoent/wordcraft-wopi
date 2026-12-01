@@ -3,7 +3,7 @@
 import JSZip from 'jszip';
 import { test, type Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
 
 /** Type into an empty cell (two rows below the last used one) and commit it. */
 async function typeInEmptyCell(page: Page, text: string): Promise<void> {
@@ -11,14 +11,6 @@ async function typeInEmptyCell(page: Page, text: string): Promise<void> {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await typeIntoCell(page, text);
-}
-
-/** Run the editor's API in the host page (window.wordcraftWopi.editor). */
-function editorCall<T>(page: Page, fn: string, ...args: unknown[]): Promise<T> {
-  return page.frame({ name: 'office' })!.evaluate(
-    ([f, a]) => (window as unknown as { wordcraftWopi: { editor: Record<string, (...x: unknown[]) => Promise<unknown>> } }).wordcraftWopi.editor[f as string]!(...(a as unknown[])),
-    [fn, args] as const,
-  ) as Promise<T>;
 }
 
 const posts = async (id: string) => (await wopiLog()).filter((l) => l.path.includes(`/files/${id}_`) && l.method === 'POST');
@@ -33,6 +25,19 @@ test('a workbook opens in Craft Sheets, and a typed cell is autosaved as .xlsx',
   expect(after.text).toContain('A2=VPS');
   // PutFile, with the timestamp check: never PutRelativeFile or a forced save.
   expect((await posts(id)).every((p) => p.override === 'PUT' && p.timestamp)).toBe(true);
+});
+
+test('Ctrl+S in Craft Sheets is the page’s: the editor never sees it, and the .xlsx is saved', async ({ page }) => {
+  const id = await upload('CtrlS.xlsx', await makeXlsx([['Item', 'Qty']]));
+  await openDocument(page, id, await token(id));
+  // The page cancels Ctrl+S in the editor's frame before Craft Sheets' own handler can run.
+  const editorFrame = page.frames().find((f) => f.url().includes('/browser/wc/editor/sheets/'))!;
+  expect(await editorFrame.evaluate(() => !window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })))).toBe(true);
+  await typeInEmptyCell(page, 'ctrlsmark');
+  await page.keyboard.press('Control+s');
+  const after = await eventually(() => stored(id), (f) => f.text.includes('ctrlsmark'), 'the save', 15_000);
+  expect(sniffFormat(after.bytes)).toBe('xlsx');
+  expect((await posts(id)).every((p) => p.override === 'PUT')).toBe(true);
 });
 
 test('two people edit different cells of one workbook; it has both', async ({ browser }) => {

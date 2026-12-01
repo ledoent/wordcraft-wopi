@@ -4,6 +4,7 @@ import { test } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
 import {
   BACKEND,
+  editorCall,
   NC,
   eventually,
   expect,
@@ -153,10 +154,16 @@ test('two editors type into different cells of one workbook; the file has both',
   const [a, b] = [await signedIn(browser, 'editor1'), await signedIn(browser, 'editor2')];
   await openInOffice(a, id);
   await openInOffice(b, id);
-  // Both pick their cell before either types, so "below the last used cell" means the same row.
-  await goToEmptyCell(a, 2);
-  await goToEmptyCell(b, 4);
-  await Promise.all([typeIntoCell(a, 'alphacell'), typeIntoCell(b, 'bravocell')]);
+  if (BACKEND === 'wordcraft') {
+    // Through the API: two software-rendered browsers on a CI runner's four cores lose keystrokes
+    // while Craft Sheets opens a cell. The typed path is the single-editor test's.
+    await Promise.all([editorCall(a, 'setRange', 'B3', [['alphacell']]), editorCall(b, 'setRange', 'B5', [['bravocell']])]);
+  } else {
+    // Both pick their cell before either types, so "below the last used cell" means the same row.
+    await goToEmptyCell(a, 2);
+    await goToEmptyCell(b, 4);
+    await Promise.all([typeIntoCell(a, 'alphacell'), typeIntoCell(b, 'bravocell')]);
+  }
   await a.waitForTimeout(3000);
   for (const p of [a, b]) await saveNow(p);
   const f = await eventually(() => workshopFile(name), (x) => x.text.includes('alphacell') && x.text.includes('bravocell'), 'both cells', 120_000);

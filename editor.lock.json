@@ -10,6 +10,11 @@
       "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/craft-sheets-web-2.0.0.zip",
       "sha256": "ebc84a53109afc9d9985be101cb850937ea4fe6034a1332c111d3dd15cad966f",
       "folder": "craft-sheets-web-2.0.0"
+    },
+    "slides": {
+      "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/craft-slides-web-2.0.0.zip",
+      "sha256": "aef880999547c4f19130313079aadf026be7614ab4b2ffb1f776959f89814c0d",
+      "folder": "craft-slides-web-2.0.0"
     }
   }
 }

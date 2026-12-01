@@ -107,9 +107,11 @@ async function run(): Promise<void> {
 
   const reopen = () => location.replace(`/browser/wc/reopen/${encodeURIComponent(sid)}`);
 
-  // Saves go to the shim; it answers what happened to them.
+  // Saves go to the shim; it answers what happened to them. This runs inside the save gate's upload
+  // (after `Saved{rev}` is known, before it is let through), so a Craft Slides save converted to
+  // .pptx here is still the save that `Saved` waits for.
   async function upload(handed: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
-    const file = storable(handed, { baseFileName: cfg.baseFileName! });
+    const file = await storable(handed, { baseFileName: cfg.baseFileName!, pptx: async () => (await editor.getDocument('pptx')).blob.arrayBuffer() });
     if (!editing) return downloadLocally(file);
     // An export or a copy in another format never goes near the file: download it.
     if (!file.saveAs && file.name.split('.').pop()?.toLowerCase() !== cfg.ext) return downloadLocally(file);

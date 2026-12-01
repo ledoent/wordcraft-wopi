@@ -80,11 +80,12 @@ export type Format = 'docx' | 'xlsx' | 'pptx' | 'odt' | 'ods' | 'odp';
 
 /** The formats the shim edits, by mimetype: the file extension and the editor that opens it. Only
  * formats an editor also saves: Craft Sheets opens .ods (values only) and .csv but saves them as
- * .xlsx, so those stay on the unsupported page. */
+ * .xlsx, and Craft Slides can't open .odp at all, so those stay on the unsupported page. */
 export const EDITABLE: Record<string, { ext: Format; app: App }> = {
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': { ext: 'docx', app: 'docs' },
   'application/vnd.oasis.opendocument.text': { ext: 'odt', app: 'docs' },
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { ext: 'xlsx', app: 'sheets' },
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': { ext: 'pptx', app: 'slides' },
 };
 
 /** The extensions the shim edits, with their editor. */

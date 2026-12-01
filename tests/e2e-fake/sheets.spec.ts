@@ -95,5 +95,5 @@ test('an .ods gets the "not supported yet" message: Craft Sheets would save it a
   const id = await upload('Scores.ods', Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
   await page.goto(`${NC}/open.html?file=${id}&token=${await token(id)}&office=${encodeURIComponent(OFFICE)}`);
   const resp = await waitForMessage(page, 'Action_Load_Resp', { success: false });
-  expect(String((resp as { Values: { errorMsg: string } }).Values.errorMsg)).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
+  expect(String((resp as { Values: { errorMsg: string } }).Values.errorMsg)).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt, .xlsx and .pptx files.");
 });

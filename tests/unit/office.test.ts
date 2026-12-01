@@ -110,7 +110,7 @@ beforeEach(async () => {
   hub = new RecordingHub();
   state = new State(dir, Buffer.alloc(32, 7));
   clock = Date.parse('2026-11-30T10:00:00Z');
-  office = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, apps: new Set(['docs', 'sheets']), now: () => clock });
+  office = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, apps: new Set(['docs', 'sheets', 'slides']), now: () => clock });
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -146,7 +146,7 @@ describe('opening', () => {
     nc.info.set('h', { DisableExport: true, HideExportOption: true });
     await expect(open('h')).rejects.toBeInstanceOf(OpenRefused);
     nc.info.set('x', { BaseFileName: 'Scores.ods' });
-    await expect(open('x')).rejects.toThrow("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
+    await expect(open('x')).rejects.toThrow("WordCraft can't open .ods files yet. It opens .docx, .odt, .xlsx and .pptx files.");
   });
 
   it('refuses a format whose editor isn’t installed', async () => {
@@ -168,6 +168,17 @@ describe('opening', () => {
     const r = await office.save(session.sid, { bytes: await xlsx('saved'), name: 'Budget.xlsx', saveAs: false, rev: 2, reason: 'autosave', force: false });
     expect(r).toEqual({ status: 'saved', rev: 2 });
     expect(await office.roomsWithUnsavedOps()).toBe(0);
+  });
+
+  it('opens .pptx in Craft Slides, and lets only a .pptx replace it', async () => {
+    nc.info.set('p', { BaseFileName: 'Deck.pptx' });
+    nc.content = await pptx();
+    const { session } = await open('p');
+    expect([session.app, session.ext]).toEqual(['slides', 'pptx']);
+    const base = { saveAs: false, rev: 1, reason: 'autosave' as const, force: false, name: 'Deck.pptx' };
+    // Craft Slides' own format is a zip too, but no .pptx: it never reaches the file.
+    expect(await office.save(session.sid, { ...base, bytes: new TextEncoder().encode('PK deckcraft'), name: 'deck.deckcraft' })).toEqual({ status: 'download' });
+    expect((await office.save(session.sid, { ...base, bytes: await pptx() })).status).toBe('saved');
   });
 
   it('won’t load a damaged file into a new room: an editor would show it empty and autosave that over it', async () => {

@@ -1,12 +1,12 @@
 {
-  "comment": "The upstream editors' command-line tools, for /cool/convert-to (thumbnails and PDF): WordCraft's for documents, DeckCraft's for presentations. Both are newer upstream releases than the editors' engines (the co-editing fork publishes no CLI builds); each is at least two weeks old. Checksums from each release's SHA256SUMS.txt, which GitHub's asset digests match.",
+  "comment": "The upstream editors' command-line tools, for /cool/convert-to (thumbnails and PDF): WordCraft's for documents, DeckCraft's for presentations. Both are upstream releases newer than the editors' engines (the co-editing fork publishes no CLI builds), each at least two weeks old when pinned: wordcraft 0.18.1 and deckcraft 0.18.1 were both published 2026-11-12. Checksums from each release's SHA256SUMS.txt, which GitHub's asset digests match.",
   "tools": {
     "wordcraft": {
-      "version": "0.19.1",
+      "version": "0.18.1",
       "binary": "wordcraft-cli",
       "assets": {
-        "amd64": { "url": "https://github.com/storytold/wordcraft/releases/download/v0.19.1/wordcraft-0.19.1-linux-x86_64.tar.gz", "sha256": "ec8d8cc2b9204ac03d1380cec910defdf2e8850d93e9b87d6184eafef61968b4" },
-        "arm64": { "url": "https://github.com/storytold/wordcraft/releases/download/v0.19.1/wordcraft-0.19.1-linux-aarch64.tar.gz", "sha256": "63d8b2e020d241000b565b386cd05bba22d0b97c484b5f11c09cc631e51749ca" }
+        "amd64": { "url": "https://github.com/storytold/wordcraft/releases/download/v0.18.1/wordcraft-0.18.1-linux-x86_64.tar.gz", "sha256": "312a057d46dd80597c12dccfd1097ce25edea40baaaeb50bcb6f01ac1aebadb5" },
+        "arm64": { "url": "https://github.com/storytold/wordcraft/releases/download/v0.18.1/wordcraft-0.18.1-linux-aarch64.tar.gz", "sha256": "3f4afc0598357378ad8af9b2e37a2c171f6dd474c9206c9cf0cf56ea686259ed" }
       }
     },
     "deckcraft": {

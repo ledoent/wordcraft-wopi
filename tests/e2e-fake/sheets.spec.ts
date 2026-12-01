@@ -34,11 +34,17 @@ test('Ctrl+S in Craft Sheets is the page’s: the editor never sees it, and the 
   // The page cancels Ctrl+S in the editor's frame before Craft Sheets' own handler can run.
   const editorFrame = page.frames().find((f) => f.url().includes('/browser/wc/editor/sheets/'))!;
   expect(await editorFrame.evaluate(() => !window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })))).toBe(true);
+  // Autosave would store the edit anyway: hold its uploads back, so only Ctrl+S can.
+  await page.route('**/api/session/*/save', (route) => (route.request().headers()['x-save-reason'] === 'autosave' ? route.abort() : route.continue()));
   await typeInEmptyCell(page, 'ctrlsmark');
+  await page.waitForTimeout(4000); // past the longest autosave delay
+  expect((await stored(id)).text).not.toContain('ctrlsmark');
   await page.keyboard.press('Control+s');
   const after = await eventually(() => stored(id), (f) => f.text.includes('ctrlsmark'), 'the save', 15_000);
   expect(sniffFormat(after.bytes)).toBe('xlsx');
-  expect((await posts(id)).every((p) => p.override === 'PUT')).toBe(true);
+  const saves = await posts(id);
+  expect(saves.every((p) => p.override === 'PUT')).toBe(true);
+  expect(saves.at(-1)!.autosave).toBe('false');
 });
 
 test('two people edit different cells of one workbook; it has both', async ({ browser }) => {

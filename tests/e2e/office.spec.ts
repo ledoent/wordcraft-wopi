@@ -1,17 +1,23 @@
 // The pilot's acceptance checks, run the same way against Collabora and against the shim.
 import JSZip from 'jszip';
 import { test } from '@playwright/test';
+import { sniffFormat } from '../../src/mimetypes.js';
 import {
   BACKEND,
+  editorCall,
   NC,
   eventually,
   expect,
   focusDocument,
+  goToEmptyCell,
   makeDocx,
+  makeXlsx,
   openInOffice,
   replaceWorkshopFile,
   saveNow,
   signedIn,
+  typeInEmptyCell,
+  typeIntoCell,
   unique,
   uploadToWorkshop,
   workshopFile,
@@ -126,15 +132,87 @@ test('a file changed elsewhere while open: the backend notices instead of overwr
   await page.close();
 });
 
-test('a spreadsheet: the shim says it can’t open it, cleanly', async ({ browser }) => {
-  test.skip(BACKEND === 'collabora', 'Collabora opens spreadsheets');
+test('a workbook: type in a cell, save, reopen; it stays an .xlsx', async ({ browser }) => {
+  const name = `${unique('book')}.xlsx`;
+  const id = await uploadToWorkshop(name, await makeXlsx([['Item', 'Qty'], ['VPS', '1']]));
+  const page = await signedIn(browser, 'owner');
+  await openInOffice(page, id);
+  await typeInEmptyCell(page, 'cellmarker');
+  await saveNow(page);
+  const f = await eventually(() => workshopFile(name), (x) => x.text.includes('cellmarker'), 'the workbook save');
+  expect(sniffFormat(f.bytes)).toBe('xlsx');
+  expect(f.text).toContain('A2=VPS');
+  await page.close();
+  const again = await signedIn(browser, 'owner');
+  await openInOffice(again, id);
+  await again.close();
+});
+
+test('two editors type into different cells of one workbook; the file has both', async ({ browser }) => {
+  const name = `${unique('shared-book')}.xlsx`;
+  const id = await uploadToWorkshop(name, await makeXlsx([['Who', 'Note']]));
+  const [a, b] = [await signedIn(browser, 'editor1'), await signedIn(browser, 'editor2')];
+  await openInOffice(a, id);
+  await openInOffice(b, id);
+  if (BACKEND === 'wordcraft') {
+    // Through the API: two software-rendered browsers on a CI runner's four cores lose keystrokes
+    // while Craft Sheets opens a cell. The typed path is the single-editor test's.
+    await Promise.all([editorCall(a, 'setRange', 'B3', [['alphacell']]), editorCall(b, 'setRange', 'B5', [['bravocell']])]);
+  } else {
+    // Both pick their cell before either types, so "below the last used cell" means the same row.
+    await goToEmptyCell(a, 2);
+    await goToEmptyCell(b, 4);
+    await Promise.all([typeIntoCell(a, 'alphacell'), typeIntoCell(b, 'bravocell')]);
+  }
+  await a.waitForTimeout(3000);
+  for (const p of [a, b]) await saveNow(p);
+  const f = await eventually(() => workshopFile(name), (x) => x.text.includes('alphacell') && x.text.includes('bravocell'), 'both cells', 120_000);
+  expect(f.text).toContain('A1=Who');
+  for (const p of [a, b]) await p.close();
+});
+
+test('a viewer can read a workbook but not change it', async ({ browser }) => {
+  const name = `${unique('viewer-book')}.xlsx`;
+  const id = await uploadToWorkshop(name, await makeXlsx([['Read', 'me']]));
+  const before = await workshopFile(name);
+  const page = await signedIn(browser, 'viewer');
+  await openInOffice(page, id);
+  await typeInEmptyCell(page, 'viewercell', { checked: false });
+  await saveNow(page);
+  await page.waitForTimeout(8000);
+  expect((await workshopFile(name)).etag).toBe(before.etag);
+  await page.close();
+});
+
+test('New spreadsheet: richdocuments’ empty template opens, takes a cell and saves as .xlsx', async ({ browser }) => {
+  const name = `${unique('new-book')}.xlsx`;
+  // What the Files app's New menu calls (richdocuments fills the file with its template.xlsx).
+  const res = await fetch(`${NC}/ocs/v2.php/apps/files/api/v1/templates/create?format=json`, {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from('owner:wordcraft-e2e-only').toString('base64')}`, 'OCS-APIRequest': 'true', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filePath: `/Workshop/${name}`, templatePath: '', templateType: 'user' }),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  const id = String(((await res.json()) as { ocs: { data: { fileid: number } } }).ocs.data.fileid);
+  expect(sniffFormat((await workshopFile(name)).bytes)).toBe('xlsx');
+  const page = await signedIn(browser, 'owner');
+  await openInOffice(page, id);
+  await typeInEmptyCell(page, 'newbookmark');
+  await saveNow(page);
+  const f = await eventually(() => workshopFile(name), (x) => x.text.includes('newbookmark'), 'the new workbook save');
+  expect(sniffFormat(f.bytes)).toBe('xlsx');
+  await page.close();
+});
+
+test('an .ods: the shim says it can’t open it, cleanly', async ({ browser }) => {
+  test.skip(BACKEND === 'collabora', 'Collabora edits .ods');
   const zip = new JSZip();
-  zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
-  zip.file('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>');
-  const id = await uploadToWorkshop(`${unique('sheet')}.xlsx`, Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
+  zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet', { compression: 'STORE' });
+  zip.file('content.xml', '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>');
+  const id = await uploadToWorkshop(`${unique('sheet')}.ods`, Buffer.from(await zip.generateAsync({ type: 'uint8array' })));
   const page = await signedIn(browser, 'owner');
   await page.goto(`${NC}/apps/files/files/${id}?dir=/Workshop&openfile=true`);
-  await expect(page.getByText("can't open .xlsx files yet")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("can't open .ods files yet")).toBeVisible({ timeout: 60_000 });
   await page.close();
 });
 

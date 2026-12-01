@@ -3,7 +3,7 @@
 // them load host/host.js and read their settings from an inert JSON script element, so the
 // Content-Security-Policy needs no inline script.
 
-import { RICHDOCUMENTS_MIMETYPES, isEditable } from './mimetypes.js';
+import { RICHDOCUMENTS_MIMETYPES, isEditable, type App } from './mimetypes.js';
 import type { Session } from './state.js';
 
 export interface HostConfig {
@@ -17,6 +17,7 @@ export interface HostConfig {
   role?: Session['role'];
   baseFileName?: string;
   ext?: string;
+  app?: App;
   name?: string;
   lang?: string;
   closeButton?: boolean;
@@ -57,12 +58,13 @@ export function hostPage(config: HostConfig): string {
 </html>`;
 }
 
-/** richdocuments discovery: every mimetype it may ask about, editable ones to the editor. */
-export function discoveryXml(publicUrl: string, proofKey: Record<string, string>): string {
+/** richdocuments discovery: every mimetype it may ask about, the ones an installed editor edits to
+ * the editor page. */
+export function discoveryXml(publicUrl: string, proofKey: Record<string, string>, apps: ReadonlySet<App>): string {
   const zone = publicUrl.startsWith('https:') ? 'external-https' : 'external-http';
   const attr = (s: string) => escapeHtml(s);
-  const apps = RICHDOCUMENTS_MIMETYPES.map((mime) => {
-    const urlsrc = isEditable(mime) ? `${publicUrl}/browser/wc/edit?` : `${publicUrl}/browser/wc/unsupported?`;
+  const entries = RICHDOCUMENTS_MIMETYPES.map((mime) => {
+    const urlsrc = isEditable(mime, apps) ? `${publicUrl}/browser/wc/edit?` : `${publicUrl}/browser/wc/unsupported?`;
     return `    <app name="${attr(mime)}"><action name="edit" ext="" urlsrc="${attr(urlsrc)}"/></app>`;
   });
   const key = Object.entries(proofKey)
@@ -71,7 +73,7 @@ export function discoveryXml(publicUrl: string, proofKey: Record<string, string>
   return `<?xml version="1.0" encoding="utf-8"?>
 <wopi-discovery>
   <net-zone name="${zone}">
-${apps.join('\n')}
+${entries.join('\n')}
     <app name="Capabilities"><action name="getinfo" ext="" urlsrc="${attr(`${publicUrl}/hosting/capabilities`)}"/></app>
   </net-zone>
   <proof-key ${key}/>

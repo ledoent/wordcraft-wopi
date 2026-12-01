@@ -1,6 +1,21 @@
 import JSZip from 'jszip';
-import { expect, type Page } from '@playwright/test';
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 import { documentText } from '../bench/structure.js';
+
+/** Playwright's test, plus `newPage()`: a page in a browser context of its own (another person),
+ * closed when the test ends. A context from `browser.newContext()` otherwise outlives its test, and
+ * every editor left open slows the tests after it. */
+export const test = base.extend<{ newPage: () => Promise<Page> }>({
+  newPage: async ({ browser }, use) => {
+    const contexts: BrowserContext[] = [];
+    await use(async () => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      return context.newPage();
+    });
+    await Promise.all(contexts.map((c) => c.close()));
+  },
+});
 
 export const NC = 'http://127.0.0.1:9800';
 export const OFFICE = 'http://localhost:9990';
@@ -18,7 +33,28 @@ export async function makeDocx(lines: string[]): Promise<Buffer> {
   return Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
 }
 
-// The body text of a .docx or .odt, one line per paragraph: the bench's reader, so both agree.
+/** A small .xlsx: one sheet, `rows` of text cells from A1. It has a styles part, as every real
+ * workbook does: without one Craft Sheets puts up a warning that takes the keyboard. */
+export async function makeXlsx(rows: string[][]): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+  );
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  zip.file(
+    'xl/styles.xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+  );
+  const col = (i: number) => String.fromCharCode(65 + i);
+  const data = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => `<c r="${col(c)}${r + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`).join('');
+  zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${data}</sheetData></worksheet>`);
+  return Buffer.from(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+}
+
+// The text of a .docx, .odt or .xlsx: the bench's reader, so both agree.
 export { documentText };
 
 export async function upload(name: string, bytes: Buffer): Promise<string> {
@@ -37,7 +73,7 @@ export async function stored(fileId: string): Promise<{ bytes: Buffer; mtime: st
   return { bytes, mtime: r.mtime, text: await documentText(bytes).catch(() => '') };
 }
 
-export async function wopiLog(): Promise<Array<{ method: string; path: string; override?: string; status: number; proof: string; timestamp?: string }>> {
+export async function wopiLog(): Promise<Array<{ method: string; path: string; override?: string; status: number; proof: string; timestamp?: string; autosave?: string }>> {
   return (await fetch(`${NC}/test/log`)).json() as never;
 }
 
@@ -67,6 +103,64 @@ export async function focusDocument(page: Page): Promise<void> {
   const box = (await page.locator('iframe').boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.45);
   await page.keyboard.press('Control+End');
+}
+
+/** Call the editor's API (craft-collab-embed's CraftEditor) in the shim's host page, wherever
+ * Nextcloud framed it. */
+export function editorCall<T>(page: Page, fn: string, ...args: unknown[]): Promise<T> {
+  const host = page.frames().find((f) => f.url().includes('/browser/wc/'));
+  if (!host) throw new Error('no shim host page in this tab');
+  return host.evaluate(
+    ([f, a]) => (window as unknown as { wordcraftWopi: { editor: Record<string, (...x: unknown[]) => Promise<unknown>> } }).wordcraftWopi.editor[f as string]!(...(a as unknown[])),
+    [fn, args] as const,
+  ) as Promise<T>;
+}
+
+/** Type `text` into the selected spreadsheet cell and commit it (Collabora Calc and Craft Sheets). */
+export async function typeIntoCell(page: Page, text: string): Promise<void> {
+  // F2 and a moment first: Craft Sheets 2.0.0 drops a keystroke that arrives while it opens the
+  // cell for editing.
+  await page.keyboard.press('F2');
+  await page.waitForTimeout(400);
+  await page.keyboard.type(text, { delay: 30 });
+  await page.keyboard.press('Enter');
+}
+
+/** typeIntoCell, checked through the editor's API: on a loaded machine Craft Sheets 2.0.0 can
+ * still lose the first keystrokes while it opens a cell. The editor takes keys and API calls on
+ * its own schedule, so this waits for the selected cell to settle, types, then reads the cell back
+ * for up to 5 s; a cell that doesn't hold all of `text` by then is cleared and typed again, up to
+ * three times. Craft Sheets only (it reads the shim's host page). */
+export async function typeIntoCellChecked(page: Page, text: string): Promise<void> {
+  const active = await settledSelection(page);
+  let value: unknown;
+  for (let attempt = 1; ; attempt++) {
+    await typeIntoCell(page, text);
+    const end = Date.now() + 5000;
+    for (;;) {
+      value = (await editorCall<{ values: unknown[][] }>(page, 'getRange', active)).values[0]?.[0] ?? null;
+      if (value === text) return;
+      if (Date.now() > end) break;
+      await page.waitForTimeout(250);
+    }
+    if (attempt === 3) throw new Error(`Craft Sheets lost keystrokes of "${text}" three times; ${active} holds ${JSON.stringify(value)}`);
+    // Clear what landed, and go back to the cell (Enter moved the selection down).
+    await editorCall(page, 'setRange', active, [['']]);
+    await page.keyboard.press('ArrowUp');
+    await settledSelection(page);
+  }
+}
+
+/** The active cell once two reads 250 ms apart agree (the keys sent before have been handled). */
+async function settledSelection(page: Page): Promise<string> {
+  let last = '';
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const { active } = await editorCall<{ active: string }>(page, 'getSelection');
+    if (active === last) return active;
+    last = active;
+  }
+  return last;
 }
 
 export async function eventually<T>(fn: () => Promise<T>, check: (v: T) => boolean, what: string, timeout = 30_000): Promise<T> {

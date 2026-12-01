@@ -1,25 +1,33 @@
 # wordcraft-wopi
 
-Open Nextcloud documents in [WordCraft](https://github.com/storytold/wordcraft) instead of Collabora Online,
-with real-time co-editing, by putting a small server where Collabora would be.
+Open Nextcloud documents and spreadsheets in [WordCraft](https://github.com/storytold/wordcraft) and
+[GridCraft](https://github.com/storytold/gridcraft) instead of Collabora Online, with real-time co-editing, by
+putting a small server where Collabora would be.
 
 Nextcloud's office integration (`richdocuments`) already handles file actions, access tokens, permissions,
 public-share guests, versions, templates and the *New document* menu. It talks to its office server over WOPI.
 This server answers those WOPI calls the way Collabora does, so `richdocuments` keeps working unchanged. The
-editor itself is Rust compiled to WebAssembly and runs in the browser. The server only serves files, relays edits
-and saves.
+editors themselves are Rust compiled to WebAssembly and run in the browser. The server only serves files, relays
+edits and saves.
 
-> **Status: pilot.** Docs only (.docx and .odt). Spreadsheets and presentations get a clear "not supported yet"
-> message. The editor is the co-editing build of WordCraft from
-> [craft-collab-suite](https://github.com/hossamTahaHussein/craft-collab-suite), a one-person fork of WordCraft
-> 0.12.0. Upstream WordCraft is designing its own co-editing (RFC-0020), and this server is built so the editor can be
-> swapped once that lands.
+> **Status: pilot.** The editors are the co-editing builds from
+> [craft-collab-suite](https://github.com/hossamTahaHussein/craft-collab-suite), a one-person fork of the ArtCraft
+> team's editors:
+>
+> | Files | Editor | Based on |
+> | --- | --- | --- |
+> | .docx, .odt | Craft Docs | WordCraft 0.12.0 |
+> | .xlsx | Craft Sheets (alpha) | GridCraft |
+>
+> Everything else richdocuments offers (presentations, .ods, .csv, drawings…) gets a clear "not supported yet"
+> message. Upstream WordCraft is designing its own co-editing (RFC-0020), and this server is built so the editors can
+> be swapped once that lands.
 
 ## How it fits together
 
 ```
 Nextcloud page ─form POST─▶ :9990 /browser/wc/edit        host page (this repo, host/)
-                               └ same-origin iframe ─▶ WordCraft (editor/, sha256-pinned)
+                               └ same-origin iframe ─▶ Craft Docs or Sheets (editor/<app>/, sha256-pinned)
 host page ⇄ Nextcloud   richdocuments' postMessage protocol (Frame_Ready, Document_Loaded, UI_Close…)
 host page ⇄ server      /api/session/:sid/{contents,token,save,events}; wss /relay
 server ─WOPI, proof-signed─▶ Nextcloud /apps/richdocuments/wopi/files/{id}
@@ -33,7 +41,8 @@ Nextcloud ─▶ :9980      /hosting/discovery, /hosting/capabilities, /cool/con
   autosaves, and this server writes that save to Nextcloud with `PutFile`.
 - **Only what reached Nextcloud counts as saved.** The editor reports a save to the relay before the upload has
   finished. The host page holds that report back until this server confirms the `PutFile`
-  ([host/save-gate.ts](host/save-gate.ts)).
+  ([host/save-gate.ts](host/save-gate.ts)). A save the person makes (Ctrl+S, the File menu) is stored only once
+  the relay has their last keystrokes, so the file is never ahead of the room.
 - **Conflicts work like Collabora's.** Every save carries the file's last-known modified time. If the file was
   changed elsewhere (desktop sync, WebDAV), Nextcloud refuses the save and everyone in the document chooses between
   *Keep my version* and *Load the other version*.
@@ -47,7 +56,7 @@ The rules behind each of these are in [src/office.ts](src/office.ts), with a tes
 
 ```sh
 pnpm install
-pnpm fetch-editor          # download and verify the pinned editor (editor.lock.json)
+pnpm fetch-editor          # download and verify the pinned editors (editor.lock.json)
 pnpm build
 PUBLIC_URL=https://office.example.com \
 ALLOWED_WOPI_HOSTS=https://cloud.example.com \
@@ -69,6 +78,7 @@ Or use the container: `docker build -t wordcraft-wopi .`
 | `SESSION_KEY` | 64 hex characters; encrypts the WOPI access tokens kept in `DATA_DIR` |
 | `PROOF_KEY_FILE` | RSA private key (PEM) used to sign every WOPI request; mount it from a Secret. `PROOF_KEY_OLD_FILE` holds the previous key during a rotation |
 | `DATA_DIR` | Rooms, sessions and saves waiting to be retried. **Holds whole documents**: put it on an encrypted volume |
+| `EDITOR_DIR` | The editors, one folder per app (`docs/`, `sheets/`) as `pnpm fetch-editor` writes them. The image has them at the default, `/app/editor`. A format whose editor is missing opens to the "not supported yet" message |
 | `SAVE_IDLE_MS` / `SAVE_MAX_MS` | Autosave timing: after 1 s of quiet, at most 3 s after the first edit |
 | `WORDCRAFT_CLI` | Upstream WordCraft's command line, for thumbnails and PDF (`/cool/convert-to`). The image has it at the default, `/opt/wordcraft/wordcraft-cli` |
 
@@ -86,14 +96,31 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
    expose both `9980` and `9990`.
 2. Point the `office.ledoweb.com` Ingress at port **9990**. Port 9980 stays internal.
 3. Run `occ config:app:set richdocuments timeout --value=60`. The default 15 s is short for a first load, which
-   downloads about 17 MB of editor.
-4. Run `configure-office.sh` unchanged: `wopi_url=http://collabora:9980`, the same `public_wopi_url`, the same
+   downloads about 17 MB of editor (each editor once, then cached).
+4. Keep richdocuments' `doc_format` at its default, `ooxml`: *New spreadsheet* then makes an .xlsx. Set to ODF, it
+   would make .ods files, which open to the "not supported yet" message.
+5. Run `configure-office.sh` unchanged: `wopi_url=http://collabora:9980`, the same `public_wopi_url`, the same
    allowlist, then `richdocuments:activate-config`.
 
 ## What it doesn't do (yet)
 
-- **No spreadsheets or presentations.** richdocuments offers them anyway, because its file-type list is
-  hardcoded, so they open to a clear "not supported yet" message instead of an error.
+- **No presentations, and spreadsheets only as .xlsx.** richdocuments offers every type anyway, because its
+  file-type list is hardcoded, so the rest open to a clear "not supported yet" message instead of an error. Craft
+  Sheets opens .ods (values only, formulas lost), .csv and .xlsm, but saves them all as .xlsx, so it isn't given them.
+- **Craft Sheets is alpha** (about half of its roadmap, by its own count). It keeps formulas, number formats, merged
+  cells, conditional formatting, validation, names, frozen panes, comments and charts in our round trips, but its
+  README says charts are simplified when saved, and every autosave rewrites the file with what it kept.
+- **A viewer can type into a Craft Sheets cell.** Craft Sheets 2.0.0 accepts the read-only switch without enforcing
+  it. Nothing a viewer types is saved or reaches anyone else (this server refuses their saves and the relay their
+  edits), and the status bar says so.
+- **Damaged files aren't opened for editing.** The editors open a damaged file as an empty document without saying
+  so, and autosave would then write that over the file. Before a file starts a co-editing session, it must be the
+  format its name says, and every XML part in it must match its checksum and end properly; otherwise richdocuments
+  shows why.
+- **Templates must already be in the file's format.** Nextcloud writes a template's bytes into the new file, and
+  Collabora converts them on first open; the editors can't. So a file made from a template of its own kind (a
+  `.dotx` for a `.docx`, an `.ott` for an `.odt`) opens, and one made from another kind (an `.ott` for a `.docx`) is
+  refused with a message saying so. A blank *New* file keeps the blank richdocuments writes into it.
 - **No secure view.** Watermarked or hide-download shares are refused: the editor has its own export and download
   paths and couldn't honour those settings.
 - **Thumbnails come from a different WordCraft.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream
@@ -126,7 +153,7 @@ The `results` workflow takes the same measurements against both backends and pub
 summary and its `results` artifact. To take them against a local compose stack:
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install python-docx==1.2.0 odfpy==1.4.1
+python3 -m venv .venv && .venv/bin/pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5
 .venv/bin/python tests/bench/make_corpus.py test-results/corpus   # generated, never committed
 bash compose/up.sh wordcraft                                       # or collabora
 BACKEND=wordcraft CORPUS=test-results/corpus pnpm bench            # test-results/bench-*.json, fidelity-*/
@@ -134,16 +161,17 @@ node scripts/report.mjs test-results > results.md
 ```
 
 - **Footprint** ([tests/bench/footprint.spec.ts](tests/bench/footprint.spec.ts)):
-  - the office container's memory and CPU (`docker stats`), while idle, with one editor, with five editors in one
-    document, and with five documents;
+  - the office container's memory and CPU (`docker stats`), while idle, with one editor, with one workbook open,
+    with five editors in one document, and with five documents;
   - how long each cold open takes;
   - what each tab receives from the office server over HTTP and WebSocket, by the time the document opens and over
     the whole scenario;
   - the memory the browser adds (Linux only).
-- **Fidelity** ([tests/bench/fidelity.spec.ts](tests/bench/fidelity.spec.ts)): each corpus document is opened, one
-  word is appended, and the saved file is compared with the original. The comparison covers text, paragraphs,
-  headings, list items, tables, pictures, comments, tracked changes and bold runs
-  ([tests/bench/structure.ts](tests/bench/structure.ts)).
+- **Fidelity** ([tests/bench/fidelity.spec.ts](tests/bench/fidelity.spec.ts)): each corpus file is opened, one
+  word is added (at the end of a document, in an empty cell of a workbook), and the saved file is compared with the
+  original ([tests/bench/structure.ts](tests/bench/structure.ts)). Documents: text, paragraphs, headings, list
+  items, tables, pictures, comments, tracked changes and bold runs. Workbooks: cell text, sheets, formulas, merged
+  ranges, conditional formats, validations, names, charts, comments and frozen panes.
 - **Page renders** ([scripts/render-compare.mjs](scripts/render-compare.mjs)): page 1 of every original and saved
   file is drawn by one stand-alone Collabora, so the pixel diff measures the saved file, not each backend's renderer.
   It needs that Collabora on `:9980`; [the workflow](.github/workflows/results.yml) has the `docker run` line.
@@ -153,5 +181,5 @@ several tabs measure the runner more than they would a laptop with working graph
 
 ## Licence
 
-Apache-2.0. See [NOTICE](NOTICE) for the editor and relay this builds on. Based on WordCraft by the ArtCraft team,
-which is not affiliated with this project.
+Apache-2.0. See [NOTICE](NOTICE) for the editors and relay this builds on. Based on WordCraft and GridCraft by the
+ArtCraft team, which is not affiliated with this project.

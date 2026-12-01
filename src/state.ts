@@ -5,6 +5,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { App } from './mimetypes.js';
 
 export type Role = 'edit' | 'view';
 /** `collab`: through the relay. `standalone`: one person, read only, no relay. */
@@ -28,6 +29,8 @@ export interface Session {
   lang: string;
   baseFileName: string;
   ext: string;
+  /** The editor this session runs. */
+  app: App;
   postMessageOrigin: string;
   closeButton: boolean;
   createdAt: number;
@@ -36,6 +39,8 @@ export interface Session {
 
 export interface FileState {
   fileKey: string;
+  /** The editor (and so the relay's app) the file's rooms are in. */
+  app: App;
   /** A WOPISrc for the file, for saves retried without a page. */
   wopiSrc: string;
   generation: number;
@@ -81,12 +86,13 @@ export class State {
     for (const s of read<StoredSession>('sessions.json')) {
       try {
         const { tokenEnc, ...rest } = s;
-        this.sessions.set(s.sid, { ...rest, token: this.decrypt(tokenEnc) });
+        // State written before Sheets and Slides has no `app`: it was all Docs.
+        this.sessions.set(s.sid, { ...rest, app: rest.app ?? 'docs', token: this.decrypt(tokenEnc) });
       } catch {
         // Encrypted with another key: that session is gone; its page reattaches.
       }
     }
-    for (const f of read<FileState>('files.json')) this.files.set(f.fileKey, f);
+    for (const f of read<FileState>('files.json')) this.files.set(f.fileKey, { ...f, app: f.app ?? 'docs' });
   }
 
   private encrypt(text: string): string {
@@ -125,10 +131,10 @@ export class State {
     write('files.json', [...this.files.values()]);
   }
 
-  file(fileKey: string, wopiSrc: string): FileState {
+  file(fileKey: string, wopiSrc: string, app: App): FileState {
     let f = this.files.get(fileKey);
     if (!f) {
-      f = { fileKey, wopiSrc, generation: 1, persistedRev: 0, baseMtime: null, conflict: false, restoring: false, lastActivity: Date.now() };
+      f = { fileKey, app, wopiSrc, generation: 1, persistedRev: 0, baseMtime: null, conflict: false, restoring: false, lastActivity: Date.now() };
       this.files.set(fileKey, f);
       this.changed();
     }

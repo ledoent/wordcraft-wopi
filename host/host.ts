@@ -1,9 +1,11 @@
 // The page richdocuments frames. It speaks richdocuments' postMessage protocol to Nextcloud (as
-// Collabora's page would), runs WordCraft through the craft-collab-embed SDK in a same-origin
-// iframe, and sends saves to the shim, which stores them in Nextcloud over WOPI.
+// Collabora's page would), runs the suite's editor for the file (Craft Docs, Sheets or Slides)
+// through the craft-collab-embed SDK in a same-origin iframe, and sends saves to the shim, which
+// stores them in Nextcloud over WOPI.
 
 import { createEditor, type CraftEditor } from 'craft-collab-embed';
 import { gatedWebSocket, SaveGate, type Upload } from './save-gate.js';
+import { storable } from './storable.js';
 
 interface Config {
   kind: 'edit' | 'unsupported' | 'error';
@@ -14,6 +16,7 @@ interface Config {
   role?: 'edit' | 'view';
   baseFileName?: string;
   ext?: string;
+  app?: 'docs' | 'sheets' | 'slides';
   name?: string;
   lang?: string;
   closeButton?: boolean;
@@ -105,7 +108,8 @@ async function run(): Promise<void> {
   const reopen = () => location.replace(`/browser/wc/reopen/${encodeURIComponent(sid)}`);
 
   // Saves go to the shim; it answers what happened to them.
-  async function upload(file: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
+  async function upload(handed: Upload, rev: number, opts: { reason?: string; force?: boolean } = {}): Promise<boolean> {
+    const file = storable(handed, { baseFileName: cfg.baseFileName! });
     if (!editing) return downloadLocally(file);
     // An export or a copy in another format never goes near the file: download it.
     if (!file.saveAs && file.name.split('.').pop()?.toLowerCase() !== cfg.ext) return downloadLocally(file);
@@ -200,17 +204,17 @@ async function run(): Promise<void> {
     if (!editing || !loaded) return true;
     await settled();
     if (!force && pending === 0 && currentRev <= persistedRev) return true;
-    const { blob, name } = await editor.getDocument(cfg.ext as 'docx' | 'odt');
+    const { blob, name } = await editor.getDocument(cfg.ext as Parameters<CraftEditor['getDocument']>[0]);
     const bytes = await blob.arrayBuffer();
     return upload({ bytes, name: name.endsWith(`.${cfg.ext}`) ? name : cfg.baseFileName!, saveAs: false }, currentRev, { reason, force });
   }
 
-  const gate = new SaveGate((file, rev) => upload(file, rev), () => currentRev);
+  const gate = new SaveGate((file, rev) => upload(file, rev), () => currentRev, () => settled());
 
   // `collab.WebSocket` is a CollabLink option the SDK's typings leave out (craft-collab-embed.js:493).
   type Options = NonNullable<Parameters<typeof createEditor>[1]>;
   const editor: CraftEditor = createEditor($('wc-editor'), {
-    app: 'docs',
+    app: cfg.app ?? 'docs',
     src: cfg.editorSrc,
     document: api('contents'),
     documentName: cfg.baseFileName,
@@ -240,6 +244,26 @@ async function run(): Promise<void> {
   } as Options);
   $('wc-loading').remove();
 
+  // Ctrl+S in Craft Sheets is the page's to handle: while co-editing, Craft Sheets 2.0.0 has
+  // answered it with "no file system in the browser" (seen in CI) instead of handing the page the
+  // file. The editor runs in a same-origin frame, so the page hears the key first and saves
+  // through the API, as ✕ does.
+  if (cfg.app === 'sheets') {
+    const frame = $('wc-editor').querySelector('iframe');
+    const onKey = (e: KeyboardEvent) => {
+      // Plain Ctrl+S only: Ctrl+Shift+S and the like stay the editor's.
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void saveNow('user').catch(() => say('Not saved'));
+    };
+    // The same function each time, so a window that is listened to twice (the frame keeps its
+    // window when it leaves the initial blank page) still saves once.
+    const listen = () => frame?.contentWindow?.addEventListener('keydown', onKey, true);
+    frame?.addEventListener('load', listen);
+    listen();
+  }
+
   editor.addEventListener('save', (event) => {
     const { name, bytes, saveAs } = (event as CustomEvent<Upload>).detail;
     void gate.onSave({ name, bytes, saveAs });
@@ -262,9 +286,12 @@ async function run(): Promise<void> {
   function documentLoaded(): void {
     if (loaded) return;
     loaded = true;
+    // Craft Sheets 2.0.0 accepts setReadOnly but still lets cells be typed into. Nothing a viewer
+    // types is saved or shared either way (the shim refuses their saves, the relay their edits),
+    // and the status says so.
     if (cfg.role !== 'edit') void editor.setReadOnly(true);
     post('App_LoadingStatus', { Status: 'Document_Loaded', DocumentLoadedTime: Date.now() });
-    say(cfg.role === 'edit' ? '' : 'Read only');
+    say(cfg.role === 'edit' ? '' : "Read only: changes aren't saved");
   }
 
   if (!collab) {

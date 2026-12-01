@@ -9,6 +9,8 @@
 //   from a session of an old room generation is refused.
 // - A file changed outside the editor while its room is empty and fully saved starts a new room;
 //   with unsaved edits in the room, the next save conflicts and people choose.
+// - A file that would start a new room must be the format its name says, undamaged: the editors
+//   open a damaged package as an empty document, which autosave would write over the real file.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +18,7 @@ import { join } from 'node:path';
 import { issueToken } from 'craft-collab-embed/relay/token.mjs';
 import type { Relay } from 'craft-collab-embed/relay/server.mjs';
 import type { EventHub } from './events.js';
-import { EDITABLE_EXTENSIONS, extensionOf, sniffContainer } from './mimetypes.js';
+import { EDITABLE_EXTENSIONS, damage, extensionOf, sniffFormat, unsupportedMessage, type App, type Format } from './mimetypes.js';
 import type { FileState, Role, Session, State } from './state.js';
 import { WopiError, type FileInfo, type WopiClient, type WopiSource } from './wopi-client.js';
 
@@ -25,6 +27,9 @@ export type WopiLike = Pick<WopiClient, 'parse' | 'checkFileInfo' | 'getFile' | 
 
 /** Why a document can't be opened here, said to the person in richdocuments' error box. */
 export class OpenRefused extends Error {}
+
+const damagedMessage = (why: string) =>
+  `This file looks damaged (${why}), so it isn't opened for editing: saving would replace it with an empty document. Download it to repair it.`;
 
 export interface OpenRequest {
   wopiSrc: string;
@@ -82,13 +87,22 @@ const RESTORE_WAIT_MS = 60_000;
 export class Office {
   private retryTimer: NodeJS.Timeout | null = null;
   private readonly pendingDir: string;
+  /** Files read while opening (to check them), kept for the page's first `contents` request. */
+  private readonly preloaded = new Map<string, { bytes: Uint8Array; at: number }>();
 
   constructor(
     private readonly state: State,
     private readonly wopi: WopiLike,
     private readonly relay: RelayLike,
     private readonly events: EventHub,
-    private readonly opts: { relaySecret: string; dataDir: string; roomGcMs: number; now?: () => number },
+    private readonly opts: {
+      relaySecret: string;
+      dataDir: string;
+      roomGcMs: number;
+      /** The editors that are installed: other formats are refused. */
+      apps: ReadonlySet<App>;
+      now?: () => number;
+    },
   ) {
     this.pendingDir = join(opts.dataDir, 'pending');
     mkdirSync(this.pendingDir, { recursive: true, mode: 0o700 });
@@ -109,7 +123,8 @@ export class Office {
     const src = this.wopi.parse(req.wopiSrc);
     let info = await this.wopi.checkFileInfo(src, req.accessToken);
     const ext = extensionOf(info.BaseFileName);
-    if (!Object.hasOwn(EDITABLE_EXTENSIONS, ext)) throw new OpenRefused(`WordCraft can't open .${ext || '?'} files yet.`);
+    const app = EDITABLE_EXTENSIONS[ext];
+    if (!app || !this.opts.apps.has(app)) throw new OpenRefused(unsupportedMessage(ext, this.opts.apps));
     if (info.WatermarkText || info.DisableExport || info.DisablePrint || info.DisableCopy || info.HideExportOption) {
       // Secure view and hide-download shares: the editor has its own export and download paths
       // and couldn't keep the promise those settings make.
@@ -119,21 +134,41 @@ export class Office {
     const role: Role = info.UserCanWrite && !req.readonly && !isVersion ? 'edit' : 'view';
     const tokenTtl = tokenExpiry(req.accessTokenTtl, this.now());
 
-    // New documents: Nextcloud names the template to start from; copy it in first (as coolwsd does).
+    // New files: richdocuments names the template a file was made from (TemplateSource, sent on
+    // the first open only) so that coolwsd can convert it into the file's format. Nextcloud has
+    // already written the template's bytes into the file (or, for a blank New file, richdocuments'
+    // own blank in the right format), so a file already in its format stays as it is. The editors
+    // can't convert: a file still holding another format's template (a .ott made into a .docx) is
+    // refused. Only an empty file is filled, and only from a template already in its format.
     if (info.TemplateSource && role === 'edit') {
-      const bytes = await this.wopi.getTemplate(info.TemplateSource);
-      const put = await this.wopi.putFile(src, req.accessToken, bytes, { isModifiedByUser: false });
-      if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
-      info = await this.wopi.checkFileInfo(src, req.accessToken);
+      const current = await this.wopi.getFile(src, req.accessToken);
+      if (sniffFormat(current) !== ext) {
+        const template = current.length === 0 ? await this.wopi.getTemplate(info.TemplateSource) : null;
+        if (!template || sniffFormat(template) !== ext) throw new OpenRefused(`This file was made from a template in another format, which WordCraft can't convert to .${ext}. Start from a blank file, or from a .${ext} template.`);
+        const put = await this.wopi.putFile(src, req.accessToken, template, { isModifiedByUser: false });
+        if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
+        info = await this.wopi.checkFileInfo(src, req.accessToken);
+      }
     }
 
     const session = await this.state.withFile(src.fileKey, async () => {
-      const file = this.state.file(src.fileKey, src.url);
+      const file = this.state.file(src.fileKey, src.url, app);
       file.wopiSrc = src.url;
       file.lastActivity = this.now();
       await this.waitForRestore(file);
-      const mode = isVersion ? 'standalone' : await this.chooseRoom(file, info, role);
+      if (file.app !== app) await this.switchApp(file, app);
+      const { mode, loadsFile } = isVersion ? { mode: 'standalone' as const, loadsFile: false } : await this.chooseRoom(file, info, role);
+      // This session may load the file into a new room: check it first, and keep the bytes for
+      // the page, which asks for them next.
+      let bytes: Uint8Array | null = null;
+      if (loadsFile) {
+        bytes = await this.wopi.getFile(src, req.accessToken);
+        const why = damage(bytes, ext as Format);
+        if (why) throw new OpenRefused(damagedMessage(why));
+      }
       const sid = randomBytes(24).toString('base64url');
+      this.dropStalePreloads();
+      if (bytes) this.preloaded.set(sid, { bytes, at: this.now() });
       const s: Session = {
         sid,
         wopiSrc: src.url,
@@ -151,6 +186,7 @@ export class Office {
         lang: req.lang,
         baseFileName: info.BaseFileName,
         ext,
+        app,
         postMessageOrigin: String(info.PostMessageOrigin || src.origin),
         closeButton: req.closeButton,
         createdAt: this.now(),
@@ -163,9 +199,10 @@ export class Office {
     return { session, info };
   }
 
-  /** Which room a new session uses, and whether a viewer goes standalone. Runs under the file lock. */
-  private async chooseRoom(file: FileState, info: FileInfo, role: Role): Promise<'collab' | 'standalone'> {
-    const room = await this.relay.inspect('docs', Office.roomId(file));
+  /** Which room a new session uses, whether a viewer goes standalone, and whether the session may
+   * be the one that loads the file into the room. Runs under the file lock. */
+  private async chooseRoom(file: FileState, info: FileInfo, role: Role): Promise<{ mode: 'collab' | 'standalone'; loadsFile: boolean }> {
+    const room = await this.relay.inspect(file.app, Office.roomId(file));
     const joining = this.state.sessionsOf(file.fileKey).filter((s) => s.generation === file.generation && s.mode === 'collab' && this.now() - s.createdAt < JOINING_MS);
     const occupied = (room?.people.length ?? 0) + joining.length > 0;
     const mtime = info.LastModifiedTime ?? null;
@@ -174,7 +211,7 @@ export class Office {
     if (role === 'view') {
       // Nobody editing: the file itself is the truth, and a viewer can't open a room anyway (only
       // an editor may load the document into one).
-      return room?.hasSnapshot && (room.people.length > 0 || joining.length > 0) ? 'collab' : 'standalone';
+      return { mode: room?.hasSnapshot && (room.people.length > 0 || joining.length > 0) ? 'collab' : 'standalone', loadsFile: false };
     }
 
     if (!room || !room.hasSnapshot) {
@@ -185,7 +222,7 @@ export class Office {
         file.conflict = false;
         this.state.changed();
       }
-      return 'collab';
+      return { mode: 'collab', loadsFile: true };
     }
     if (!occupied && changedOutside) {
       if (room.rev <= file.persistedRev) {
@@ -193,18 +230,33 @@ export class Office {
         await this.newGeneration(file, 'changed-outside');
         file.baseMtime = mtime;
         this.state.changed();
+        // The new room is empty: this session loads the file into it.
+        return { mode: 'collab', loadsFile: true };
       }
       // Otherwise the room holds edits Nextcloud doesn't have: keep them; the first save
       // conflicts and the people in the room decide.
     }
-    return 'collab';
+    return { mode: 'collab', loadsFile: false };
+  }
+
+  /** The file now opens in another editor (renamed, say, from .docx to .xlsx): start over in that
+   * editor's rooms, unless the old room still has people or unsaved edits. Under the file lock. */
+  private async switchApp(file: FileState, app: App): Promise<void> {
+    const room = await this.relay.inspect(file.app, Office.roomId(file));
+    if (room && room.people.length > 0) throw new OpenRefused('This file is still open under its old name. Try again once everyone has closed it.');
+    if (room && room.rev > file.persistedRev) {
+      throw new OpenRefused("This file has edits from before it was renamed that aren't saved yet. Rename it back and open it once to save them, then rename it again.");
+    }
+    await this.newGeneration(file, 'type-changed');
+    file.app = app;
+    this.state.changed();
   }
 
   /** Drop the current room and move the file to a new one. Under the file lock. */
   private async newGeneration(file: FileState, reason: string): Promise<void> {
     const id = Office.roomId(file);
-    this.relay.closeAll('docs', id);
-    const dropped = await this.relay.dropRoom('docs', id);
+    this.relay.closeAll(file.app, id);
+    const dropped = await this.relay.dropRoom(file.app, id);
     if (!dropped) console.warn(`office: room ${id} still had people when dropped (${reason}); moving on`);
     file.generation += 1;
     file.persistedRev = 0;
@@ -249,7 +301,21 @@ export class Office {
 
   async contents(sid: string): Promise<Uint8Array> {
     const s = this.session(sid);
-    return this.wopi.getFile(this.wopi.parse(s.wopiSrc), s.token);
+    const kept = this.preloaded.get(sid);
+    this.preloaded.delete(sid);
+    this.dropStalePreloads();
+    if (kept && this.now() - kept.at <= JOINING_MS) return kept.bytes;
+    const bytes = await this.wopi.getFile(this.wopi.parse(s.wopiSrc), s.token);
+    // This session was opened to load the file into a new room, but too long ago to trust the
+    // bytes it was checked with: check the fresh ones the same way.
+    const why = kept ? damage(bytes, s.ext as Format) : null;
+    if (why) throw new WopiError(422, damagedMessage(why));
+    return bytes;
+  }
+
+  /** Forget bytes kept for pages that never asked for them. */
+  private dropStalePreloads(): void {
+    for (const [sid, v] of this.preloaded) if (this.now() - v.at > JOINING_MS) this.preloaded.delete(sid);
   }
 
   /** A relay join token for the session's room. */
@@ -261,7 +327,7 @@ export class Office {
     const nowS = Math.floor(this.now() / 1000);
     const exp = Math.min(nowS + 12 * 3600, Math.floor(s.tokenTtl / 1000));
     if (exp <= nowS) throw new WopiError(401, 'The access token expired');
-    return { token: issueToken(this.opts.relaySecret, { doc: Office.roomId({ fileKey: s.fileKey, generation: s.generation }), sub: s.sub, name: s.name, role: s.role, app: 'docs', exp }, nowS) };
+    return { token: issueToken(this.opts.relaySecret, { doc: Office.roomId({ fileKey: s.fileKey, generation: s.generation }), sub: s.sub, name: s.name, role: s.role, app: s.app, exp }, nowS) };
   }
 
   /** Nextcloud gave the page a fresh access token. */
@@ -281,13 +347,13 @@ export class Office {
     const ext = extensionOf(req.name);
     if (req.saveAs) {
       // Save As to a format that keeps everything: a new file beside this one.
-      if (!Object.hasOwn(EDITABLE_EXTENSIONS, ext) || sniffContainer(req.bytes) !== EDITABLE_EXTENSIONS[ext]) return { status: 'download' };
+      if (!Object.hasOwn(EDITABLE_EXTENSIONS, ext) || sniffFormat(req.bytes) !== ext) return { status: 'download' };
       const put = await this.wopi.putRelativeFile(this.wopi.parse(s.wopiSrc), s.token, req.bytes, req.name);
       if (put.status === 200 && put.name) return { status: 'saved-as', name: put.name };
       return { status: 'download' };
     }
     // An export (PDF, Markdown…) or a copy in another format never replaces the file.
-    if (ext !== s.ext || sniffContainer(req.bytes) !== EDITABLE_EXTENSIONS[s.ext]) return { status: 'download' };
+    if (ext !== s.ext || sniffFormat(req.bytes) !== s.ext) return { status: 'download' };
 
     return this.state.withFile(s.fileKey, async () => {
       const file = this.state.files.get(s.fileKey);
@@ -461,7 +527,7 @@ export class Office {
   async roomsWithUnsavedOps(): Promise<number> {
     let n = 0;
     for (const file of this.state.files.values()) {
-      const room = await this.relay.inspect('docs', Office.roomId(file));
+      const room = await this.relay.inspect(file.app, Office.roomId(file));
       if (room && room.people.length === 0 && room.rev > file.persistedRev) n++;
     }
     return n;
@@ -474,9 +540,9 @@ export class Office {
       if (this.now() - file.lastActivity < this.opts.roomGcMs) continue;
       if (this.state.sessionsOf(file.fileKey).some((s) => this.now() - s.lastSeen < this.opts.roomGcMs)) continue;
       await this.state.withFile(file.fileKey, async () => {
-        const room = await this.relay.inspect('docs', Office.roomId(file));
+        const room = await this.relay.inspect(file.app, Office.roomId(file));
         if (room && (room.people.length > 0 || room.rev > file.persistedRev)) return;
-        if (room && !(await this.relay.dropRoom('docs', Office.roomId(file)))) return;
+        if (room && !(await this.relay.dropRoom(file.app, Office.roomId(file)))) return;
         this.state.files.delete(file.fileKey);
         this.state.changed();
       });

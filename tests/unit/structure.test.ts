@@ -1,7 +1,9 @@
 // The fidelity bench's document reader: each case is a way an earlier version misread a document.
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { normaliseText, structureOf } from '../bench/structure.js';
+import { normaliseText, structureOf, type DocumentStructure, type WorkbookStructure } from '../bench/structure.js';
+
+const documentOf = async (bytes: Buffer) => (await structureOf(bytes)) as DocumentStructure;
 
 async function zipOf(files: Record<string, string>): Promise<Buffer> {
   const zip = new JSZip();
@@ -24,18 +26,18 @@ const odt = (body: string, automaticStyles = '', styles = '') =>
 
 describe('structureOf (.docx)', () => {
   it('decodes entities and character references in text', async () => {
-    const s = await structureOf(await docx('<w:p><w:r><w:t>Tom &amp; Jerry&apos;s &lt;b&gt; &#x2014; &#169;</w:t></w:r></w:p>'));
+    const s = await documentOf(await docx('<w:p><w:r><w:t>Tom &amp; Jerry&apos;s &lt;b&gt; &#x2014; &#169;</w:t></w:r></w:p>'));
     expect(s.text).toBe("Tom & Jerry's <b> — ©");
   });
 
   it('counts a self-closed empty paragraph without merging it into the next one', async () => {
-    const s = await structureOf(await docx('<w:p w14:paraId="1"/><w:p><w:r><w:t>one</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>two</w:t></w:r></w:p>'));
+    const s = await documentOf(await docx('<w:p w14:paraId="1"/><w:p><w:r><w:t>one</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>two</w:t></w:r></w:p>'));
     expect(s.paragraphs).toBe(4);
     expect(s.text).toBe('\none\n\ntwo');
   });
 
   it('counts tracked changes and leaves deleted text out', async () => {
-    const s = await structureOf(
+    const s = await documentOf(
       await docx('<w:p><w:r><w:t xml:space="preserve">kept </w:t></w:r><w:ins w:id="1" w:author="A"><w:r><w:t>added</w:t></w:r></w:ins><w:del w:id="2" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>'),
     );
     expect(s.trackedChanges).toBe(2);
@@ -43,7 +45,7 @@ describe('structureOf (.docx)', () => {
   });
 
   it('counts bold runs, not a bold paragraph mark', async () => {
-    const s = await structureOf(
+    const s = await documentOf(
       await docx('<w:p><w:pPr><w:rPr><w:b/></w:rPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r><w:r><w:rPr><w:b w:val="true"/></w:rPr><w:t>also</w:t></w:r><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>not</w:t></w:r><w:r><w:t>plain</w:t></w:r></w:p>'),
     );
     expect(s.boldRuns).toBe(2);
@@ -51,7 +53,7 @@ describe('structureOf (.docx)', () => {
 
   it('counts list items numbered by their paragraph style, as well as directly', async () => {
     const para = (style: string, numPr = '') => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${numPr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>`;
-    const s = await structureOf(
+    const s = await documentOf(
       await docx(
         para('ListBullet') + // numbered by its style
           para('MyList') + // by the style it's based on
@@ -69,7 +71,7 @@ describe('structureOf (.docx)', () => {
   });
 
   it('counts headings, list items, tables, pictures and comments', async () => {
-    const s = await structureOf(
+    const s = await documentOf(
       await docx(
         '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr></w:p><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>' +
           '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:p>' +
@@ -84,13 +86,13 @@ describe('structureOf (.docx)', () => {
 
 describe('structureOf (.odt)', () => {
   it('puts each paragraph and heading on its own line, keeping its text', async () => {
-    const s = await structureOf(await odt('<text:h text:outline-level="1">Title</text:h><text:p>First<text:s/>line &amp; more</text:p><text:p/><text:p text:style-name="P1">Last</text:p>'));
+    const s = await documentOf(await odt('<text:h text:outline-level="1">Title</text:h><text:p>First<text:s/>line &amp; more</text:p><text:p/><text:p text:style-name="P1">Last</text:p>'));
     expect(s.text).toBe('Title\nFirst line & more\n\nLast');
     expect(s).toMatchObject({ format: 'odt', paragraphs: 4, headings: 1 });
   });
 
   it("keeps comments and the change log out of the text, but counts them", async () => {
-    const s = await structureOf(
+    const s = await documentOf(
       await odt(
         '<text:tracked-changes><text:changed-region text:id="c1"><text:deletion><office:change-info><dc:creator>Ann</dc:creator><dc:date>2026-01-01</dc:date></office:change-info><text:p>gone</text:p></text:deletion></text:changed-region></text:tracked-changes>' +
           '<text:p>Body<office:annotation><dc:creator>Bob</dc:creator><text:p>a remark</text:p></office:annotation> text</text:p>',
@@ -101,7 +103,7 @@ describe('structureOf (.odt)', () => {
   });
 
   it('counts spans whose style is bold, from automatic or named styles', async () => {
-    const s = await structureOf(
+    const s = await documentOf(
       await odt(
         '<text:p><text:span text:style-name="T1">a</text:span><text:span text:style-name="T1">b</text:span><text:span text:style-name="Strong">c</text:span><text:span text:style-name="T2">d</text:span></text:p>',
         '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="P1" style:family="paragraph"/>',
@@ -112,14 +114,61 @@ describe('structureOf (.odt)', () => {
   });
 
   it('counts list items, tables and pictures', async () => {
-    const s = await structureOf(await odt('<text:list><text:list-item><text:p>a</text:p></text:list-item></text:list><table:table table:name="T"><table:table-row/></table:table><text:p><draw:frame><draw:image xlink:href="x.png"/></draw:frame></text:p>'));
+    const s = await documentOf(await odt('<text:list><text:list-item><text:p>a</text:p></text:list-item></text:list><table:table table:name="T"><table:table-row/></table:table><text:p><draw:frame><draw:image xlink:href="x.png"/></draw:frame></text:p>'));
     expect(s).toMatchObject({ listItems: 1, tables: 1, pictures: 1 });
   });
 });
 
+const SHEET_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const xlsx = (sheets: Record<string, string>, extra: Record<string, string> = {}, workbookExtra = '') =>
+  zipOf({
+    'xl/workbook.xml': `<workbook ${SHEET_NS}><sheets>${Object.keys(sheets)
+      .map((name, i) => `<sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+      .join('')}</sheets>${workbookExtra}</workbook>`,
+    // Target before Id, as openpyxl writes them.
+    'xl/_rels/workbook.xml.rels': `<Relationships>${Object.keys(sheets)
+      .map((_, i) => `<Relationship Target="/xl/worksheets/sheet${i + 1}.xml" Id="rId${i + 1}" Type="worksheet"/>`)
+      .join('')}</Relationships>`,
+    ...Object.fromEntries(Object.values(sheets).map((xml, i) => [`xl/worksheets/sheet${i + 1}.xml`, `<worksheet ${SHEET_NS}>${xml}</worksheet>`])),
+    ...extra,
+  });
+
+describe('structureOf (.xlsx)', () => {
+  it('reads shared strings, inline strings and numbers, a row per line; formulas are counted, not read', async () => {
+    const s = (await structureOf(
+      await xlsx(
+        { Budget: '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Qty &amp; price</t></is></c></row><row r="2"><c r="A2"><v>10.0</v></c><c r="B2"><f>A2*2</f><v>20</v></c><c r="C2"/></row></sheetData>' },
+        { 'xl/sharedStrings.xml': '<sst><si><t>Item</t></si></sst>' },
+      ),
+    )) as WorkbookStructure;
+    expect(s.text).toBe('Budget\nA1=Item B1=Qty & price\nA2=10');
+    expect(s).toMatchObject({ format: 'xlsx', sheets: 1, cells: 3, formulas: 1 });
+  });
+
+  it('counts merges, conditional formats, validations, names (not built-in ones), charts, comments and frozen panes', async () => {
+    const s = await structureOf(
+      await xlsx(
+        {
+          One: '<sheetViews><sheetView><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><sheetData/><mergeCells><mergeCell ref="A7:D7"/></mergeCells><conditionalFormatting sqref="D2:D4"><cfRule type="cellIs"/></conditionalFormatting><dataValidations><dataValidation type="whole" sqref="B2:B4"/></dataValidations>',
+          Two: '<sheetData/>',
+        },
+        { 'xl/charts/chart1.xml': '<c:chartSpace/>', 'xl/comments1.xml': '<comments><commentList><comment ref="A2"/></commentList></comments>' },
+        '<definedNames><definedName name="GrandTotal">Budget!$D$5</definedName><definedName name="_xlnm.Print_Area">One!$A$1</definedName></definedNames>',
+      ),
+    );
+    expect(s).toMatchObject({ sheets: 2, merges: 1, conditionalFormats: 1, validations: 1, names: 1, charts: 1, comments: 1, frozenPanes: 1 });
+  });
+
+  it('leaves out the cell holding a marker a test typed', async () => {
+    const book = await xlsx({ S: '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>keep</t></is></c><c r="H1" t="inlineStr"><is><t>RTMARK</t></is></c></row></sheetData>' });
+    expect(await structureOf(book, 'RTMARK')).toMatchObject({ cells: 1, text: 'S\nA1=keep' });
+    expect(await structureOf(book)).toMatchObject({ cells: 2 });
+  });
+});
+
 describe('structureOf', () => {
-  it('refuses a zip that is neither', async () => {
-    await expect(structureOf(await zipOf({ 'a.txt': 'x' }))).rejects.toThrow('neither .docx nor .odt');
+  it('refuses a zip that is none of them', async () => {
+    await expect(structureOf(await zipOf({ 'a.txt': 'x' }))).rejects.toThrow('neither .docx, .xlsx nor .odt');
   });
 });
 

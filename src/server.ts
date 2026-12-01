@@ -16,6 +16,7 @@ import { createRelay, type Relay } from 'craft-collab-embed/relay/server.mjs';
 import { loadConfig, type Config } from './config.js';
 import { ConvertError, Converter } from './convert.js';
 import { EventHub } from './events.js';
+import { APPS, editableList, extensionOf, unsupportedMessage, type App } from './mimetypes.js';
 import { Office, OpenRefused, type SaveReason } from './office.js';
 import { capabilities, discoveryXml, hostPage, type HostConfig } from './pages.js';
 import { ProofKeys } from './proof.js';
@@ -132,7 +133,9 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
       if (e.event === 'left') pub.log.debug({ doc: e.doc }, 'relay: someone left');
     },
   });
-  const office = new Office(state, wopi, relay, events, { relaySecret: config.relaySecret, dataDir: config.dataDir, roomGcMs: config.roomGcMs });
+  // The editors that are installed (pnpm fetch-editor): each in its own folder.
+  const apps = new Set<App>(APPS.filter((app) => existsSync(join(config.editorDir, app, 'index.html'))));
+  const office = new Office(state, wopi, relay, events, { relaySecret: config.relaySecret, dataDir: config.dataDir, roomGcMs: config.roomGcMs, apps });
 
   // ------------------------------------------------------------ conversion (internal only)
   const converter = Converter.fromEnv();
@@ -157,7 +160,7 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
   internal.post('/cool/convert-to/:format', (req, reply) => convertRoute(req, reply, String((req.params as { format: string }).format).toLowerCase()));
 
   // ------------------------------------------------------------ discovery (both listeners)
-  const discovery = discoveryXml(config.publicUrl, proof.discoveryAttributes());
+  const discovery = discoveryXml(config.publicUrl, proof.discoveryAttributes(), apps);
   for (const app of [internal, pub]) {
     app.get('/hosting/discovery', async (_req, reply) => reply.type('text/xml; charset=utf-8').header('Cache-Control', 'no-cache').send(discovery));
     app.get('/hosting/capabilities', async (_req, reply) => reply.header('Cache-Control', 'no-cache').send(capabilities(VERSION, id, converter.available)));
@@ -207,13 +210,14 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
     role: s.role,
     baseFileName: s.baseFileName,
     ext: s.ext,
+    app: s.app,
     name: s.name,
     lang: s.lang,
     closeButton: s.closeButton,
     tokenTtl: s.tokenTtl,
     postMessageOrigin: s.postMessageOrigin,
     relayUrl: `${wsOrigin}/relay`,
-    editorSrc: '/browser/wc/editor/',
+    editorSrc: `/browser/wc/editor/${s.app}/`,
     webgl: config.forceWebgl,
   });
   /** Where a failure page posts: the WOPI host when it frames us, else the first allowed one. */
@@ -256,13 +260,12 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
   pub.post('/browser/wc/unsupported', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const body = (req.body ?? {}) as Record<string, string | undefined>;
-    let message = 'WordCraft opens Word and OpenDocument text files (.docx and .odt). Download this file to open it in another app.';
+    let message = `WordCraft opens ${editableList(apps)} files. Download this file to open it in another app.`;
     let origin = fallbackOrigin(q.WOPISrc);
     try {
       const src = wopi.parse(String(q.WOPISrc));
       const info = await wopi.checkFileInfo(src, String(body.access_token));
-      const ext = info.BaseFileName.includes('.') ? info.BaseFileName.split('.').pop() : '';
-      message = `WordCraft can't open .${ext} files yet. It opens Word and OpenDocument text files (.docx and .odt).`;
+      message = unsupportedMessage(extensionOf(info.BaseFileName), apps);
       origin = String(info.PostMessageOrigin || origin);
     } catch {}
     return sendHost(reply, { kind: 'unsupported', message, postMessageOrigin: origin });
@@ -281,39 +284,42 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
   // ------------------------------------------------------------ public: static files
   await pub.register(fastifyStatic, { root: config.hostDir, prefix: '/browser/wc/host/', decorateReply: false, cacheControl: false, setHeaders: (reply) => void reply.header('Cache-Control', 'no-cache') });
 
-  const editorIndex = existsSync(join(config.editorDir, 'index.html')) ? readFileSync(join(config.editorDir, 'index.html'), 'utf8') : null;
-  if (!editorIndex) pub.log.warn(`no editor at ${config.editorDir}: run pnpm fetch-editor`);
-  const { scripts, styles } = inlineHashes(editorIndex ?? '');
-  const editorCsp = [
-    "default-src 'none'",
-    `script-src 'self' 'wasm-unsafe-eval' ${scripts.join(' ')}`,
-    `style-src 'self' ${styles.join(' ')}`,
-    "img-src 'self' data: blob:",
-    "connect-src 'self' data: blob:",
-    "font-src 'self' data:",
-    `frame-ancestors 'self' ${config.frameAncestors.join(' ')}`,
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join('; ');
-  const sendEditorIndex = async (_req: unknown, reply: FastifyReply) => {
-    if (!editorIndex) return reply.code(503).send('The editor is not installed');
-    return reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-cache').header('Content-Security-Policy', editorCsp).send(editorIndex);
-  };
-  pub.get('/browser/wc/editor/', sendEditorIndex);
-  pub.get('/browser/wc/editor/index.html', sendEditorIndex);
-  await pub.register(fastifyStatic, {
-    root: config.editorDir,
-    prefix: '/browser/wc/editor/',
-    decorateReply: false,
-    index: false,
-    preCompressed: true,
-    cacheControl: false,
-    setHeaders: (reply, path) => {
-      // Hashed names: cache for good. The rest (licences, notes) revalidate.
-      reply.header('Cache-Control', /-[0-9a-f]{12,}(_bg)?\.(wasm|js|ico)$/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
-      if (path.endsWith('.wasm')) reply.header('Content-Type', 'application/wasm');
-    },
-  });
+  // Each installed editor at /browser/wc/editor/<app>/, its index.html with a CSP that allows
+  // exactly its own inline script and style blocks.
+  if (apps.size === 0) pub.log.warn(`no editors in ${config.editorDir}: run pnpm fetch-editor`);
+  for (const app of apps) {
+    const dir = join(config.editorDir, app);
+    const index = readFileSync(join(dir, 'index.html'), 'utf8');
+    const { scripts, styles } = inlineHashes(index);
+    const csp = [
+      "default-src 'none'",
+      `script-src 'self' 'wasm-unsafe-eval' ${scripts.join(' ')}`,
+      `style-src 'self' ${styles.join(' ')}`,
+      "img-src 'self' data: blob:",
+      "connect-src 'self' data: blob:",
+      "font-src 'self' data:",
+      `frame-ancestors 'self' ${config.frameAncestors.join(' ')}`,
+      "base-uri 'none'",
+      "form-action 'none'",
+    ].join('; ');
+    const prefix = `/browser/wc/editor/${app}/`;
+    const sendIndex = async (_req: unknown, reply: FastifyReply) => reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-cache').header('Content-Security-Policy', csp).send(index);
+    pub.get(prefix, sendIndex);
+    pub.get(`${prefix}index.html`, sendIndex);
+    await pub.register(fastifyStatic, {
+      root: dir,
+      prefix,
+      decorateReply: false,
+      index: false,
+      preCompressed: true,
+      cacheControl: false,
+      setHeaders: (reply, path) => {
+        // Hashed names: cache for good. The rest (licences, notes) revalidate.
+        reply.header('Cache-Control', /-[0-9a-f]{12,}(_bg)?\.(wasm|js|ico)$/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
+        if (path.endsWith('.wasm')) reply.header('Content-Type', 'application/wasm');
+      },
+    });
+  }
 
   // ------------------------------------------------------------ public: session API
   const apiError = (reply: FastifyReply, e: unknown) => {

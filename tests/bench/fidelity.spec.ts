@@ -1,10 +1,11 @@
-// Round-trip fidelity: open each corpus document in the backend, add one word at the end, let it
-// save, and compare what Nextcloud then holds with the original.
+// Round-trip fidelity: open each corpus file in the backend, add one word (at the end of a
+// document, in an empty cell of a workbook), let it save, and compare what Nextcloud then holds
+// with the original.
 //   CORPUS=test-results/corpus BACKEND=wordcraft pnpm bench fidelity
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from '@playwright/test';
-import { BACKEND, eventually, focusDocument, openInOffice, saveNow, signedIn, unique, uploadToWorkshop, workshopFile } from '../e2e/nextcloud.js';
+import { BACKEND, eventually, focusDocument, openInOffice, saveNow, signedIn, typeInEmptyCell, unique, uploadToWorkshop, workshopFile } from '../e2e/nextcloud.js';
 import { normaliseText, structureOf } from './structure.js';
 
 const CORPUS = process.env.CORPUS ?? 'test-results/corpus';
@@ -18,7 +19,7 @@ test.afterAll(() => {
   writeFileSync(join(OUT, 'results.json'), JSON.stringify({ backend: BACKEND, files: results }, null, 2));
 });
 
-for (const file of readdirSync(CORPUS).filter((f) => /\.(docx|odt)$/.test(f)).sort()) {
+for (const file of readdirSync(CORPUS).filter((f) => /\.(docx|odt|xlsx)$/.test(f)).sort()) {
   test(`round trip: ${file}`, async ({ browser }) => {
     const original = readFileSync(join(CORPUS, file));
     const name = `${unique('rt')}-${file}`;
@@ -27,20 +28,25 @@ for (const file of readdirSync(CORPUS).filter((f) => /\.(docx|odt)$/.test(f)).so
     const t0 = Date.now();
     await openInOffice(page, id);
     const loadMs = Date.now() - t0;
-    await focusDocument(page);
-    // Clicking may select whatever is under the pointer (a picture); collapse the selection to the
-    // very end before typing, so the marker is appended and replaces nothing.
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Control+End');
-    await page.keyboard.press('End');
-    await page.keyboard.type(` ${MARK}`, { delay: 30 });
+    if (file.endsWith('.xlsx')) {
+      await typeInEmptyCell(page, MARK);
+    } else {
+      await focusDocument(page);
+      // Clicking may select whatever is under the pointer (a picture); collapse the selection to
+      // the very end before typing, so the marker is appended and replaces nothing.
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.press('End');
+      await page.keyboard.type(` ${MARK}`, { delay: 30 });
+    }
     await saveNow(page);
     const saved = await eventually(() => workshopFile(name), (f) => f.text.includes(MARK), `${file} to save`, 90_000);
     await page.context().close();
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(OUT, file), saved.bytes);
     const before = await structureOf(original);
-    const after = await structureOf(saved.bytes);
+    // A workbook's marker is a cell of its own: left out of the counts and the text.
+    const after = await structureOf(saved.bytes, MARK);
     const textBefore = normaliseText(before.text);
     const textAfter = normaliseText(after.text.replace(` ${MARK}`, '').replace(MARK, ''));
     results[file] = {

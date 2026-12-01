@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The fidelity corpus: documents with the features a round trip can lose.
+"""The fidelity corpus: documents and workbooks with the features a round trip can lose.
 
-    pip install python-docx==1.2.0 odfpy==1.4.1
+    pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5
     python3 tests/bench/make_corpus.py test-results/corpus
 
 Generated, not committed: no binaries in the repository.
@@ -9,6 +9,7 @@ Generated, not committed: no binaries in the repository.
 import struct
 import sys
 import zlib
+from datetime import date
 from pathlib import Path
 
 from docx import Document
@@ -20,6 +21,13 @@ from odf.opendocument import OpenDocumentText
 from odf.style import ParagraphProperties, Style, TableColumnProperties, TextProperties
 from odf.table import Table, TableCell, TableColumn, TableRow
 from odf.text import H, List, ListItem, P, Span
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.comments import Comment
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import Font, PatternFill
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.datavalidation import DataValidation
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "test-results/corpus")
 out.mkdir(parents=True, exist_ok=True)
@@ -164,5 +172,47 @@ for row in (("Team", "Score"), ("Blue", "12"), ("Amber", "15")):
 doc.text.addElement(table)
 doc.text.addElement(P(stylename=centered, text="Centred closing line."))
 doc.save(str(out / "notes.odt"))
+
+# 8. A workbook: formulas, number formats, a merged cell, a comment, conditional formatting,
+#    validation, a defined name, frozen panes, a chart, and a second sheet that refers to the first
+wb = Workbook()
+ws = wb.active
+ws.title = "Budget"
+ws.append(["Item", "Qty", "Price", "Total"])
+for c in ws[1]:
+    c.font = Font(bold=True)
+    c.fill = PatternFill("solid", fgColor="DDEBF7")
+for i, (item, qty, price) in enumerate([("VPS-2", 1, 10), ("Backups", 1, 2), ("Domains", 3, 12.5)], start=2):
+    ws.append([item, qty, price, f"=B{i}*C{i}"])
+    ws[f"C{i}"].number_format = '"$"#,##0.00'
+    ws[f"D{i}"].number_format = '"$"#,##0.00'
+ws["A5"] = "Total"
+ws["A5"].font = Font(bold=True)
+ws["D5"] = "=SUM(D2:D4)"
+ws["D5"].number_format = '"$"#,##0.00'
+ws["A7"] = "Prices exclude tax; review monthly."
+ws.merge_cells("A7:D7")
+ws["A2"].comment = Comment("Check the renewal date.", "Olive Owner")
+ws.conditional_formatting.add("D2:D4", CellIsRule(operator="greaterThan", formula=["20"], fill=PatternFill("solid", fgColor="F8CBAD")))
+dv = DataValidation(type="whole", operator="between", formula1="0", formula2="100")
+ws.add_data_validation(dv)
+dv.add("B2:B4")
+ws.freeze_panes = "A2"
+ws.column_dimensions["A"].width = 18
+wb.defined_names["GrandTotal"] = DefinedName("GrandTotal", attr_text="Budget!$D$5")
+dates = wb.create_sheet("Dates")
+dates.append(["Month", "Share"])
+for month, share in [(date(2026, 1, 1), 0.25), (date(2026, 2, 1), 0.4), (date(2026, 3, 1), 0.35)]:
+    dates.append([month, share])
+for row in dates.iter_rows(min_row=2):
+    row[0].number_format = "yyyy-mm-dd"
+    row[1].number_format = "0%"
+dates["D1"] = "=Budget!D5"
+chart = BarChart()
+chart.title = "Quantity"
+chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=True)
+chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=4))
+ws.add_chart(chart, "F2")
+wb.save(out / "budget.xlsx")
 
 print("\n".join(sorted(p.name for p in out.iterdir())))

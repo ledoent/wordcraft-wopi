@@ -114,6 +114,9 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
 - **Damaged files aren't opened for editing.** The editors open a damaged file as an empty document without saying
   so, and autosave would then write that over the file. A file must be the format its name says, with a readable
   main part, before it starts a co-editing session; otherwise richdocuments shows why.
+- **Templates must already be in the file's format.** A file made from a template is filled from it only when the
+  template is that format already (a `.dotx` for a `.docx`, say), because Collabora converts templates and the
+  editors can't. A blank *New* file keeps the blank richdocuments writes into it.
 - **No secure view.** Watermarked or hide-download shares are refused: the editor has its own export and download
   paths and couldn't honour those settings.
 - **Thumbnails come from a different WordCraft.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream

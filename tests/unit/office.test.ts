@@ -26,6 +26,8 @@ class FakeNextcloud implements WopiLike {
   relative: string[] = [];
   /** GetFile calls. */
   gets = 0;
+  /** What the template URL serves. */
+  template: Promise<Uint8Array> = docx('template');
   private tick = 0;
 
   parse(raw: string) {
@@ -39,7 +41,7 @@ class FakeNextcloud implements WopiLike {
     return this.content;
   }
   async getTemplate(): Promise<Uint8Array> {
-    return docx('template');
+    return this.template;
   }
   async putFile(_src: unknown, token: string, bytes: Uint8Array, opts: PutOptions = {}): Promise<PutResult> {
     this.puts.push({ token, opts, bytes });
@@ -203,11 +205,29 @@ describe('opening', () => {
     expect(state.files.get('ocx:42')!.app).toBe('sheets');
   });
 
-  it('copies a new document’s template into it before opening (as coolwsd does)', async () => {
+  it('copies a new document’s template into it before opening (as coolwsd does), when it is the file’s own format', async () => {
     nc.info.set('t', { TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/9?access_token=tt' });
     await open('t');
     expect(nc.puts).toHaveLength(1);
     expect(nc.puts[0]!.opts.isModifiedByUser).toBe(false);
+  });
+
+  it('keeps richdocuments’ own blank file when the named template is ODF (a blank New spreadsheet names spreadsheet.ots)', async () => {
+    nc.info.set('n', { BaseFileName: 'New.xlsx', Size: 4305, TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/3?access_token=tt' });
+    nc.content = await xlsx();
+    nc.template = odt('spreadsheet');
+    const { session } = await open('n');
+    expect(session.app).toBe('sheets');
+    expect(nc.puts).toHaveLength(0);
+    expect(nc.content).toEqual(await office.contents(session.sid));
+  });
+
+  it('refuses an empty file whose template it can’t turn into the file’s format', async () => {
+    nc.info.set('e', { BaseFileName: 'From template.docx', Size: 0, TemplateSource: 'http://nc.test/index.php/apps/richdocuments/wopi/template/4?access_token=tt' });
+    nc.content = new Uint8Array();
+    nc.template = odt();
+    await expect(open('e')).rejects.toThrow(/template isn't a \.docx file/);
+    expect(nc.puts).toHaveLength(0);
   });
 
   it('gives guests a stable relay identity of their own (Nextcloud gives them a new id each time)', async () => {

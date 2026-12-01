@@ -131,12 +131,21 @@ export class Office {
     const role: Role = info.UserCanWrite && !req.readonly && !isVersion ? 'edit' : 'view';
     const tokenTtl = tokenExpiry(req.accessTokenTtl, this.now());
 
-    // New documents: Nextcloud names the template to start from; copy it in first (as coolwsd does).
+    // New files: richdocuments names a template to fill the file from (TemplateSource, sent on
+    // the first open only), and coolwsd converts it into the file's format. The editors can't
+    // convert, so only a template already in that format is copied in (.dotx into .docx, say).
+    // A blank New document, spreadsheet or presentation names an ODF template (.ott, .ots,
+    // .otp), but richdocuments has already written its own blank file of the right format, which
+    // stays.
     if (info.TemplateSource && role === 'edit') {
       const bytes = await this.wopi.getTemplate(info.TemplateSource);
-      const put = await this.wopi.putFile(src, req.accessToken, bytes, { isModifiedByUser: false });
-      if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
-      info = await this.wopi.checkFileInfo(src, req.accessToken);
+      if (sniffFormat(bytes) === ext) {
+        const put = await this.wopi.putFile(src, req.accessToken, bytes, { isModifiedByUser: false });
+        if (put.status !== 200) throw new WopiError(put.status, `Couldn't create the document from its template (HTTP ${put.status})`);
+        info = await this.wopi.checkFileInfo(src, req.accessToken);
+      } else if (!info.Size) {
+        throw new OpenRefused(`This file's template isn't a .${ext} file, and WordCraft can't convert it. Start from a blank file, or from a .${ext} template.`);
+      }
     }
 
     const session = await this.state.withFile(src.fileKey, async () => {

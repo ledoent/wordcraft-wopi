@@ -115,9 +115,11 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
   merged cells, conditional formatting, validation, names, frozen panes, comments and charts, though its README says
   charts are simplified when saved. Slides keeps text, tables, pictures, shapes, charts and speaker notes; its
   README says animations are flattened, and it was never tested against a corpus of real decks.
-- **Craft Slides saves twice over.** It hands back its own `.deckcraft` format, for Ctrl+S and for autosaves
-  alike, so the host page asks it for the `.pptx` as well and stores that ([host/storable.ts](host/storable.ts)).
-  Each autosave of a big deck exports it twice; raise `SAVE_IDLE_MS` if that shows.
+- **Craft Slides autosaves twice over.** It hands back its own `.deckcraft` format, so for each autosave the host
+  page asks it for the `.pptx` as well and stores that ([host/storable.ts](host/storable.ts)). A big deck is
+  exported twice per autosave; raise `SAVE_IDLE_MS` if that shows. (Ctrl+S is the page's own, and exports once.)
+  The editor hands every `.deckcraft` over the same way, unmarked, so its own *Export as .deckcraft* saves the
+  presentation instead of downloading a `.deckcraft`.
 - **A viewer can type into a Craft Sheets cell.** Craft Sheets 2.0.0 accepts the read-only switch without enforcing
   it. Nothing a viewer types is saved or reaches anyone else (this server refuses their saves and the relay their
   edits), and the status bar says so.

@@ -121,10 +121,15 @@ const OOXML: Record<'docx' | 'xlsx' | 'pptx', [part: string, root: string]> = {
   xlsx: ['xl/workbook.xml', 'workbook'],
   pptx: ['ppt/presentation.xml', 'presentation'],
 };
+/** ODF packages by their `mimetype` entry. A template (.ott, .ots, .otp) is the same package as its
+ * document under another type, and opens as one. */
 const ODF: Record<string, 'odt' | 'ods' | 'odp'> = {
   'application/vnd.oasis.opendocument.text': 'odt',
+  'application/vnd.oasis.opendocument.text-template': 'odt',
   'application/vnd.oasis.opendocument.spreadsheet': 'ods',
+  'application/vnd.oasis.opendocument.spreadsheet-template': 'ods',
   'application/vnd.oasis.opendocument.presentation': 'odp',
+  'application/vnd.oasis.opendocument.presentation-template': 'odp',
 };
 
 /** What `bytes` are: an ODF package by its `mimetype` entry, an OOXML package by its main part, or
@@ -142,29 +147,56 @@ export function sniffFormat(bytes: Uint8Array): Format | null {
   return null;
 }
 
+/** How much inflated XML damage() reads at most; parts past it go unchecked. */
+const CHECK_BYTES = 128 * 1024 * 1024;
+
 /**
  * Why `bytes` can't be trusted as a .`ext` file, or null if they can. The editors open a damaged
  * package as an empty document without saying so; loaded into a room, that empty document would
- * be autosaved over the real file. So the package must be the format its name says, and its main
- * part must read and close its root element.
+ * be autosaved over the real file. So the package must be the format its name says, and every XML
+ * part (the main one first, which must also be the right element) must match its checksum and
+ * close its root element.
  */
 export function damage(bytes: Uint8Array, ext: Format): string | null {
   if (sniffFormat(bytes) !== ext) return `it isn't a .${ext} file inside`;
-  const [part, root] = ext === 'docx' || ext === 'xlsx' || ext === 'pptx' ? OOXML[ext] : ['content.xml', 'document-content'];
+  const [main, root] = ext === 'docx' || ext === 'xlsx' || ext === 'pptx' ? OOXML[ext] : ['content.xml', 'document-content'];
   const entries = zipEntries(bytes)!;
-  const xml = zipEntry(bytes, entries, part);
-  if (!xml) return `its ${part} can't be read`;
-  if (!closesRoot(new TextDecoder().decode(xml), root)) return `its ${part} is cut short or broken`;
+  if (!entries.has(main)) return `it has no ${main}`;
+  const parts = [main, ...[...entries.keys()].filter((name) => name !== main && /\.(xml|rels)$/i.test(name))];
+  let budget = CHECK_BYTES;
+  for (const part of parts) {
+    const size = entries.get(part)!.size;
+    if (size > budget) break;
+    budget -= size;
+    const xml = zipEntry(bytes, entries, part, size);
+    if (!xml) return `its ${part} can't be read`;
+    if (!closesRoot(xml, part === main ? root : null)) return `its ${part} is cut short or broken`;
+  }
   return null;
 }
 
-/** Whether XML `text`'s root element is `local` (in any namespace prefix) and is closed. */
-function closesRoot(text: string, local: string): boolean {
+/** `text` without the whitespace, comments and processing instructions that may follow the root
+ * element. */
+function withoutTrailingMisc(text: string): string {
+  for (;;) {
+    text = text.trimEnd();
+    const open = text.endsWith('-->') ? text.lastIndexOf('<!--') : text.endsWith('?>') ? text.lastIndexOf('<?') : -1;
+    if (open < 0) return text;
+    text = text.slice(0, open);
+  }
+}
+
+/** Whether XML `bytes` close their root element, and that element is `local` (in any namespace
+ * prefix) when given. Reads only the head and tail, so big parts cost no more than small ones. */
+function closesRoot(bytes: Uint8Array, local: string | null): boolean {
+  // OOXML parts may be UTF-16, with a byte order mark.
+  const decoder = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8');
+  const head = decoder.decode(bytes.subarray(0, 64 * 1024));
   // The first tag that isn't a declaration, comment, processing instruction or doctype.
-  const m = /<([^?!/\s>][^\s/>]*)[^>]*?(\/?)>/.exec(text);
+  const m = /<([^?!/\s>][^\s/>]*)[^>]*?(\/?)>/.exec(head);
   if (!m) return false;
   const qname = m[1]!;
-  if (qname.slice(qname.indexOf(':') + 1) !== local) return false;
-  if (m[2] === '/') return text.slice(m.index + m[0].length).trim() === '';
-  return text.trimEnd().endsWith(`</${qname}>`);
+  if (local !== null && qname.slice(qname.indexOf(':') + 1) !== local) return false;
+  if (m[2] === '/') return bytes.length <= 64 * 1024 && withoutTrailingMisc(head.slice(m.index + m[0].length)) === '';
+  return withoutTrailingMisc(decoder.decode(bytes.subarray(-4096))).endsWith(`</${qname}>`);
 }

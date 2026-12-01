@@ -77,6 +77,33 @@ describe('damage', () => {
     corrupt.fill(0xff, start, start + Math.min(40, e.compressedSize));
     expect(damage(corrupt, 'xlsx')).toMatch(/can't be read|cut short/);
   });
+
+  it('checks every XML part, not only the main one: the cells of a workbook are in its sheets', async () => {
+    const cut = await withPart(await xlsx(), 'xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1"');
+    expect(damage(cut, 'xlsx')).toBe('its xl/worksheets/sheet1.xml is cut short or broken');
+  });
+
+  it('notices a stored part whose bytes no longer match its checksum', async () => {
+    const zip = new JSZip();
+    for (const [name, data] of Object.entries((await JSZip.loadAsync(await xlsx('checksum'))).files)) if (!data.dir) zip.file(name, await data.async('uint8array'));
+    const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    const at = new TextDecoder('latin1').decode(bytes).indexOf('checksum');
+    bytes[at] = 'C'.charCodeAt(0);
+    expect(damage(bytes, 'xlsx')).toBe("its xl/worksheets/sheet1.xml can't be read");
+  });
+
+  it('allows what XML allows around the root: a declaration, a byte order mark, UTF-16, trailing comments', async () => {
+    expect(damage(await withPart(await docx(), 'word/document.xml', '﻿<?xml version="1.0"?>\n<w:document xmlns:w="w"><w:body/></w:document>\n<!-- written by hand -->\n'), 'docx')).toBeNull();
+    const utf16 = new Uint8Array([0xff, 0xfe, ...new Uint8Array(new Uint16Array([...'<Types xmlns="t"></Types>'].map((c) => c.charCodeAt(0))).buffer)]);
+    const zip = await JSZip.loadAsync(await docx());
+    zip.file('[Content_Types].xml', utf16);
+    expect(damage(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), 'docx')).toBeNull();
+  });
+
+  it('takes an ODF template as its document format (a .ott made into a .odt)', async () => {
+    expect(sniffFormat(await odt('text-template'))).toBe('odt');
+    expect(damage(await odt('text-template'), 'odt')).toBeNull();
+  });
 });
 
 describe('messages', () => {

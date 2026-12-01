@@ -2,10 +2,11 @@
 // entry's bytes. The central directory is the source of truth (local headers may defer sizes to a
 // data descriptor). Zip64 isn't read: documents here are capped far below 4 GiB.
 
-import { inflateRawSync } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 
 export interface ZipEntry {
   method: number;
+  crc: number;
   compressedSize: number;
   size: number;
   localOffset: number;
@@ -38,6 +39,7 @@ export function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> | null {
     const name = decoder.decode(bytes.subarray(p + 46, p + 46 + nameLength));
     entries.set(name, {
       method: view.getUint16(p + 10, true),
+      crc: view.getUint32(p + 16, true),
       compressedSize: view.getUint32(p + 20, true),
       size: view.getUint32(p + 24, true),
       localOffset: view.getUint32(p + 42, true),
@@ -47,7 +49,8 @@ export function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> | null {
   return entries;
 }
 
-/** Entry `name`'s uncompressed bytes, or null if it is missing, too big, or can't be read. */
+/** Entry `name`'s uncompressed bytes, or null if it is missing, too big, can't be read, or doesn't
+ * match its size and checksum. */
 export function zipEntry(bytes: Uint8Array, entries: Map<string, ZipEntry>, name: string, maxBytes = 64 * 1024 * 1024): Uint8Array | null {
   const e = entries.get(name);
   if (!e || e.size > maxBytes) return null;
@@ -57,11 +60,12 @@ export function zipEntry(bytes: Uint8Array, entries: Map<string, ZipEntry>, name
   const start = p + 30 + view.getUint16(p + 26, true) + view.getUint16(p + 28, true);
   const data = bytes.subarray(start, start + e.compressedSize);
   if (data.length !== e.compressedSize) return null;
+  let out: Uint8Array | null = null;
   try {
-    if (e.method === 0) return data;
-    if (e.method === 8) return inflateRawSync(data, { maxOutputLength: maxBytes });
+    if (e.method === 0) out = data;
+    else if (e.method === 8) out = inflateRawSync(data, { maxOutputLength: maxBytes });
   } catch {
     // Corrupt deflate data, or more than maxBytes once inflated.
   }
-  return null;
+  return out && out.length === e.size && crc32(out) === e.crc ? out : null;
 }

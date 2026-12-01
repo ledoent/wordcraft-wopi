@@ -77,6 +77,7 @@ Or use the container: `docker build -t wordcraft-wopi .`
 | `SESSION_KEY` | 64 hex characters; encrypts the WOPI access tokens kept in `DATA_DIR` |
 | `PROOF_KEY_FILE` | RSA private key (PEM) used to sign every WOPI request; mount it from a Secret. `PROOF_KEY_OLD_FILE` holds the previous key during a rotation |
 | `DATA_DIR` | Rooms, sessions and saves waiting to be retried. **Holds whole documents**: put it on an encrypted volume |
+| `EDITOR_DIR` | The editors, one folder per app (`docs/`, `sheets/`) as `pnpm fetch-editor` writes them. The image has them at the default, `/app/editor`. A format whose editor is missing opens to the "not supported yet" message |
 | `SAVE_IDLE_MS` / `SAVE_MAX_MS` | Autosave timing: after 1 s of quiet, at most 3 s after the first edit |
 | `WORDCRAFT_CLI` | Upstream WordCraft's command line, for thumbnails and PDF (`/cool/convert-to`). The image has it at the default, `/opt/wordcraft/wordcraft-cli` |
 
@@ -112,11 +113,13 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
   it. Nothing a viewer types is saved or reaches anyone else (this server refuses their saves and the relay their
   edits), and the status bar says so.
 - **Damaged files aren't opened for editing.** The editors open a damaged file as an empty document without saying
-  so, and autosave would then write that over the file. A file must be the format its name says, with a readable
-  main part, before it starts a co-editing session; otherwise richdocuments shows why.
-- **Templates must already be in the file's format.** A file made from a template is filled from it only when the
-  template is that format already (a `.dotx` for a `.docx`, say), because Collabora converts templates and the
-  editors can't. A blank *New* file keeps the blank richdocuments writes into it.
+  so, and autosave would then write that over the file. Before a file starts a co-editing session, it must be the
+  format its name says, and every XML part in it must match its checksum and end properly; otherwise richdocuments
+  shows why.
+- **Templates must already be in the file's format.** Nextcloud writes a template's bytes into the new file, and
+  Collabora converts them on first open; the editors can't. So a file made from a template of its own kind (a
+  `.dotx` for a `.docx`, an `.ott` for an `.odt`) opens, and one made from another kind (an `.ott` for a `.docx`) is
+  refused with a message saying so. A blank *New* file keeps the blank richdocuments writes into it.
 - **No secure view.** Watermarked or hide-download shares are refused: the editor has its own export and download
   paths and couldn't honour those settings.
 - **Thumbnails come from a different WordCraft.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream

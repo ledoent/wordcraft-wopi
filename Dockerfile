@@ -2,7 +2,9 @@
 # The shim: a Node server plus the pinned WordCraft web editor. Listens on 9980 (internal, for
 # Nextcloud: richdocuments' wopi_url) and 9990 (public, for browsers: public_wopi_url).
 
-FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
+# The build stage runs on the builder's own platform: what it produces (JavaScript, the editor's static
+# files, production node_modules with no native addons) is the same for every target.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./

@@ -1,0 +1,108 @@
+# Builds the shim's image for amd64 and arm64 and publishes it as ghcr.io/ledoent/wordcraft-wopi:
+#   main          every push to main (also sha-<short>)
+#   X.Y.Z, X.Y    a v* tag (also latest)
+# Pull requests that touch the image build both platforms and run the smoke test, without pushing.
+name: image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths: [Dockerfile, .dockerignore, '*.lock.json', .github/workflows/image.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/ledoent/wordcraft-wopi
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=wordcraft-wopi
+            org.opencontainers.image.description=A WOPI client that lets Nextcloud's richdocuments app open documents in WordCraft instead of Collabora Online
+            org.opencontainers.image.licenses=Apache-2.0
+
+      # The smoke test runs the amd64 image before anything is pushed. Its layers go to the cache,
+      # so the multi-platform build below reuses them.
+      - name: Build for the smoke test (amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: wordcraft-wopi:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (starts, serves discovery, passes the converter's self-test)
+        run: |
+          mkdir -p smoke && openssl genrsa -out smoke/proof-key.pem 2048 && chmod 644 smoke/proof-key.pem
+          docker run -d --name smoke -p 127.0.0.1:9980:9980 \
+            -e PUBLIC_URL=http://office.localhost:9990 \
+            -e ALLOWED_WOPI_HOSTS=http://nextcloud.localhost:8080 \
+            -e RELAY_SECRET=smoke-test-only-0123456789 \
+            -e SESSION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            -e PROOF_KEY_FILE=/run/secrets/proof-key.pem \
+            -v "$PWD/smoke/proof-key.pem:/run/secrets/proof-key.pem:ro" \
+            wordcraft-wopi:smoke
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9980/hosting/discovery -o smoke/discovery.xml && break
+            sleep 2
+          done
+          grep -q '<proof-key ' smoke/discovery.xml
+          curl -fsS http://127.0.0.1:9980/hosting/capabilities | tee smoke/capabilities.json
+          node -e "const c = require('./smoke/capabilities.json'); if (c.productName !== 'WordCraft' || c['convert-to'].available !== true) process.exit(1)"
+      - if: failure()
+        run: docker logs smoke || true
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build both platforms${{ github.event_name != 'pull_request' && ' and push' || '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - if: github.event_name != 'pull_request'
+        name: Record what was published
+        run: |
+          {
+            echo "### Published"
+            echo '```'
+            docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA::7}" | head -20
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

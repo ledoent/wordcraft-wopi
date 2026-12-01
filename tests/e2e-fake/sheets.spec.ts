@@ -1,9 +1,9 @@
 // Craft Sheets behind the shim: .xlsx opens, edits are saved as .xlsx, viewers can't change
 // anything, and a damaged workbook is refused rather than opened empty and saved over.
 import JSZip from 'jszip';
-import { test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { sniffFormat } from '../../src/mimetypes.js';
-import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, typeIntoCellChecked, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, makeXlsx, openDocument, stored, token, typeIntoCell, typeIntoCellChecked, upload, waitForMessage, wopiLog, NC, OFFICE, test } from './helpers.js';
 
 /** Type into an empty cell (two rows below the last used one) and commit it: checked through the
  * editor's API (and typed again if keystrokes were lost), unless `checked` is false. */
@@ -47,10 +47,10 @@ test('Ctrl+S in Craft Sheets is the page’s: the editor never sees it, and the 
   expect(saves.at(-1)!.autosave).toBe('false');
 });
 
-test('two people edit different cells of one workbook; it has both', async ({ browser }) => {
+test('two people edit different cells of one workbook; it has both', async ({ newPage }) => {
   const id = await upload('Shared.xlsx', await makeXlsx([['Who', 'Note']]));
-  const a = await (await browser.newContext()).newPage();
-  const b = await (await browser.newContext()).newPage();
+  const a = await newPage();
+  const b = await newPage();
   await openDocument(a, id, await token(id, { user: 'ann', name: 'Ann' }));
   await openDocument(b, id, await token(id, { user: 'bob', name: 'Bob' }));
   await Promise.all([editorCall(a, 'setRange', 'B2', [['alpha-cell']]), editorCall(b, 'setRange', 'B3', [['bravo-cell']])]);
@@ -59,13 +59,13 @@ test('two people edit different cells of one workbook; it has both', async ({ br
   expect(sniffFormat(f.bytes)).toBe('xlsx');
 });
 
-test('a viewer can’t change a workbook: what they type reaches neither the file nor the people editing it', async ({ browser }) => {
+test('a viewer can’t change a workbook: what they type reaches neither the file nor the people editing it', async ({ newPage }) => {
   const id = await upload('Locked.xlsx', await makeXlsx([['Look', 'only']]));
-  const editor = await (await browser.newContext()).newPage();
+  const editor = await newPage();
   await openDocument(editor, id, await token(id, { user: 'ann', name: 'Ann' }));
   const before = await stored(id);
   // The editor has the workbook open, so the viewer joins the room, as a viewer.
-  const viewer = await (await browser.newContext()).newPage();
+  const viewer = await newPage();
   await openDocument(viewer, id, await token(id, { canWrite: false, user: 'vic', name: 'Vic' }));
   await expect(viewer.frameLocator('iframe[name="office"]').locator('#wc-status')).toHaveText("Read only: changes aren't saved");
   await typeInEmptyCell(viewer, 'viewertyped', { checked: false });

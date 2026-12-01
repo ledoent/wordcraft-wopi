@@ -1,5 +1,4 @@
-import { test } from '@playwright/test';
-import { editorCall, eventually, expect, focusDocument, makeDocx, messages, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE } from './helpers.js';
+import { editorCall, eventually, expect, focusDocument, makeDocx, messages, openDocument, stored, token, upload, waitForMessage, wopiLog, NC, OFFICE, test } from './helpers.js';
 
 test('opens like Collabora: Frame_Ready, then Document_Loaded, every WOPI call proof-signed', async ({ page }) => {
   const id = await upload('Plan.docx', await makeDocx(['Hello from the fixture']));
@@ -35,12 +34,12 @@ test('✕ saves first, then asks Nextcloud to close', async ({ page }) => {
   expect((await stored(id)).text).toContain('typed then closed');
 });
 
-test('Ctrl+S then closing at once loses nothing: the next person’s autosave doesn’t take the last words back', async ({ browser }) => {
+test('Ctrl+S then closing at once loses nothing: the next person’s autosave doesn’t take the last words back', async ({ newPage }) => {
   // The editor's Ctrl+S hands over everything it shows, even keystrokes the relay hasn't got yet.
   // Stored before they reach the room, they were lost from it when the tab closed, and the next
   // person's autosave wrote the shorter room over the file (3 runs in 4, before the fix).
   const id = await upload('Quick.docx', await makeDocx(['Opening line']));
-  const a = await (await browser.newContext()).newPage();
+  const a = await newPage();
   await openDocument(a, id, await token(id));
   await focusDocument(a);
   await a.keyboard.press('Enter');
@@ -52,17 +51,17 @@ test('Ctrl+S then closing at once loses nothing: the next person’s autosave do
     throw new Error(`${(e as Error).message.slice(0, 80)}… The editor shows ${JSON.stringify(shows)}, status ${JSON.stringify(status)}, file ${JSON.stringify((await stored(id)).text)}`);
   });
   await a.close();
-  const b = await (await browser.newContext()).newPage();
+  const b = await newPage();
   await openDocument(b, id, await token(id));
   await b.waitForTimeout(5000); // past the longest autosave delay
   expect(await editorCall<string>(b, 'getText')).toContain('saved-then-closed-marker');
   expect((await stored(id)).text).toContain('saved-then-closed-marker');
 });
 
-test('two editors type at once; the file has both', async ({ browser }) => {
+test('two editors type at once; the file has both', async ({ newPage }) => {
   const id = await upload('Together.docx', await makeDocx(['Ann:', 'Bob:']));
-  const a = await (await browser.newContext()).newPage();
-  const b = await (await browser.newContext()).newPage();
+  const a = await newPage();
+  const b = await newPage();
   await openDocument(a, id, await token(id, { user: 'ann', name: 'Ann' }));
   await openDocument(b, id, await token(id, { user: 'bob', name: 'Bob' }));
   await focusDocument(a);

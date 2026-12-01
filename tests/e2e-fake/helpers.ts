@@ -1,6 +1,21 @@
 import JSZip from 'jszip';
-import { expect, type Page } from '@playwright/test';
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 import { documentText } from '../bench/structure.js';
+
+/** Playwright's test, plus `newPage()`: a page in a browser context of its own (another person),
+ * closed when the test ends. A context from `browser.newContext()` otherwise outlives its test, and
+ * every editor left open slows the tests after it. */
+export const test = base.extend<{ newPage: () => Promise<Page> }>({
+  newPage: async ({ browser }, use) => {
+    const contexts: BrowserContext[] = [];
+    await use(async () => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      return context.newPage();
+    });
+    await Promise.all(contexts.map((c) => c.close()));
+  },
+});
 
 export const NC = 'http://127.0.0.1:9800';
 export const OFFICE = 'http://localhost:9990';

@@ -16,13 +16,10 @@ describe('storable', () => {
     expect(out.saveAs).toBe(false);
   });
 
-  it('keeps a copy’s own name, as a .pptx', async () => {
-    const out = await storable({ name: 'deck (my copy).deckcraft', bytes: bytes('deckcraft'), saveAs: true }, { baseFileName: 'deck.pptx', pptx });
-    expect([out.name, out.saveAs]).toEqual(['deck (my copy).pptx', true]);
-  });
-
-  it('makes Craft Sheets’ unmarked "Save my copy" a new file, as Craft Docs marks it', async () => {
+  it('makes Craft Sheets’ and Craft Slides’ unmarked "Save my copy" a new file, as Craft Docs marks it', async () => {
     expect((await storable(save('Budget (my copy).xlsx'), opts)).saveAs).toBe(true);
+    const copy = await storable(save('Review (my copy).pptx'), { ...opts, baseFileName: 'Review.pptx' });
+    expect([copy.name, copy.saveAs]).toEqual(['Review (my copy).pptx', true]);
   });
 
   it('leaves saves of the file itself alone, even one already named "(my copy)"', async () => {

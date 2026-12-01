@@ -32,6 +32,8 @@ else process.exit(1);
 const wordcraft = fakeCli('wordcraft-cli');
 const deckcraft = fakeCli('deckcraft-cli');
 const broken = fakeCli('broken-cli', 'process.exit(3);');
+// Runs, and makes its sample deck and a PDF, but its "PNG" isn't one.
+const noPng = fakeCli('nopng-cli', "if (args[0] === 'render') { fs.writeFileSync(args[2], 'not an image'); process.exit(0); }");
 const calls = () => readFileSync(log, 'utf8');
 beforeEach(() => writeFileSync(log, ''));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,6 +47,9 @@ describe('Converter', () => {
     const halfBroken = new Converter({ wordcraft, deckcraft: broken });
     expect(await halfBroken.selfTest(await docx())).toBe(true);
     expect(halfBroken.tools).toEqual(['wordcraft']);
+    const badPng = new Converter({ wordcraft, deckcraft: noPng });
+    await badPng.selfTest(await docx());
+    expect(badPng.tools).toEqual(['wordcraft']);
     expect(await new Converter({ wordcraft: null, deckcraft: null }).selfTest(await docx())).toBe(false);
   });
 

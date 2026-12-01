@@ -32,27 +32,19 @@ export class ConvertError extends Error {
 
 type ToolName = 'wordcraft' | 'deckcraft';
 
-interface Tool {
-  /** What it reads (its importers). */
-  inputs: ReadonlySet<string>;
-  /** Arguments for a PNG of the first page or slide. */
-  render: (input: string, output: string) => string[];
-  /** Arguments for a whole-file conversion. */
-  convert: (input: string, output: string) => string[];
-}
-
-const TOOLS: Record<ToolName, Tool> = {
+/** Each tool: what it reads (its importers), and its arguments for a PNG of the first page or
+ * slide. Both convert a whole file with `convert <input> <output>`. */
+const TOOLS: Record<ToolName, { inputs: ReadonlySet<string>; render: (input: string, output: string) => string[] }> = {
   wordcraft: {
     inputs: new Set(['docx', 'docm', 'dotx', 'doc', 'odt', 'rtf', 'txt', 'md', 'html']),
     render: (input, output) => ['render', input, output, '--page', '1', '--scale', '1'],
-    convert: (input, output) => ['convert', input, output],
   },
   deckcraft: {
     inputs: new Set(['pptx', 'potx', 'ppsx']),
     render: (input, output) => ['render', input, output, '--slide', '0', '--scale', '1'],
-    convert: (input, output) => ['convert', input, output],
   },
 };
+const NAMES = Object.keys(TOOLS) as ToolName[];
 
 export class Converter {
   /** Tools that passed their self-test. */
@@ -80,31 +72,34 @@ export class Converter {
 
   /** Which tools passed their self-test. */
   get tools(): ToolName[] {
-    return [...this.ready];
+    return NAMES.filter((name) => this.ready.has(name));
   }
 
   /** Convert a small file with each installed tool, to PDF and to PNG; only tools that manage
-   * both are used. WordCraft converts `sampleDocx`; DeckCraft writes its own sample deck. */
+   * both are used. WordCraft converts `sampleDocx`; DeckCraft writes its own sample deck. The tools
+   * are tested at once, so a slow one holds start-up up no longer than its own timeouts. */
   async selfTest(sampleDocx: Uint8Array): Promise<boolean> {
     this.ready.clear();
-    const samples: Record<ToolName, () => Promise<{ bytes: Uint8Array; name: string }>> = {
-      wordcraft: async () => ({ bytes: sampleDocx, name: 'self-test.docx' }),
-      deckcraft: () => this.withDir(async (dir) => {
-        await run(this.paths.deckcraft!, ['run', '--sample', '--save', join(dir, 'sample.pptx')], { timeout: TIMEOUT_MS, env: { PATH: process.env.PATH, HOME: dir } });
-        return { bytes: await readFile(join(dir, 'sample.pptx')), name: 'self-test.pptx' };
-      }),
+    const samples: Record<ToolName, () => Promise<{ bytes: Uint8Array; ext: string }>> = {
+      wordcraft: async () => ({ bytes: sampleDocx, ext: 'docx' }),
+      deckcraft: () =>
+        this.withDir(async (dir) => {
+          await this.exec('deckcraft', ['run', '--sample', '--save', join(dir, 'sample.pptx')], dir);
+          return { bytes: await readFile(join(dir, 'sample.pptx')), ext: 'pptx' };
+        }),
     };
-    for (const name of Object.keys(TOOLS) as ToolName[]) {
-      if (!this.paths[name]) continue;
-      try {
-        const sample = await samples[name]();
-        const pdf = await this.runTool(name, sample.bytes, sample.name, 'pdf');
-        const png = await this.runTool(name, sample.bytes, sample.name, 'png');
-        if (pdf.subarray(0, 4).toString() === '%PDF' && png.subarray(1, 4).toString() === 'PNG') this.ready.add(name);
-      } catch {
-        // Not usable: files it would have converted get Nextcloud's icon.
-      }
-    }
+    await Promise.all(
+      NAMES.filter((name) => this.paths[name]).map(async (name) => {
+        try {
+          const sample = await samples[name]();
+          const pdf = await this.runTool(name, sample.bytes, sample.ext, 'pdf');
+          const png = await this.runTool(name, sample.bytes, sample.ext, 'png');
+          if (pdf.subarray(0, 4).toString() === '%PDF' && png.subarray(1, 4).toString() === 'PNG') this.ready.add(name);
+        } catch {
+          // Not usable: files it would have converted get Nextcloud's icon.
+        }
+      }),
+    );
     return this.available;
   }
 
@@ -118,12 +113,12 @@ export class Converter {
     const ext = extensionOf(fileName) || 'docx';
     const tool = this.tools.find((t) => TOOLS[t].inputs.has(ext));
     if (!tool) throw new ConvertError(400, `Can't convert .${ext} files`);
-    return this.runTool(tool, bytes, fileName, format);
+    return this.runTool(tool, bytes, ext, format);
   }
 
-  private async runTool(name: ToolName, bytes: Uint8Array, fileName: string, format: string): Promise<Buffer> {
+  /** Convert `bytes` (a .`ext` file, ext already checked) to `format` with tool `name`. */
+  private async runTool(name: ToolName, bytes: Uint8Array, ext: string, format: string): Promise<Buffer> {
     if (bytes.length > MAX_INPUT_BYTES) throw new ConvertError(413, 'The document is too large to convert');
-    const ext = extensionOf(fileName) || 'docx';
     await this.slot();
     try {
       return await this.withDir(async (dir) => {
@@ -131,9 +126,7 @@ export class Converter {
         const output = join(dir, `out.${format}`);
         await writeFile(input, bytes);
         // PNG is a thumbnail of the first page or slide; the rest are whole-file conversions.
-        const tool = TOOLS[name];
-        const args = format === 'png' ? tool.render(input, output) : tool.convert(input, output);
-        await run(this.paths[name]!, args, { timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH, HOME: dir } });
+        await this.exec(name, format === 'png' ? TOOLS[name].render(input, output) : ['convert', input, output], dir);
         return await readFile(output);
       });
     } catch (e) {
@@ -142,6 +135,12 @@ export class Converter {
     } finally {
       this.release();
     }
+  }
+
+  /** Run tool `name` with `dir` as its home, killed outright if it overruns: a tool that ignored a
+   * gentler signal would keep its conversion slot for good. */
+  private exec(name: ToolName, args: string[], dir: string) {
+    return run(this.paths[name]!, args, { timeout: TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH, HOME: dir } });
   }
 
   private async withDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {

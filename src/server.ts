@@ -140,7 +140,7 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
   // ------------------------------------------------------------ conversion (internal only)
   const converter = Converter.fromEnv();
   await converter.selfTest(selfTestDocx());
-  internal.log.info({ available: converter.available }, 'convert-to');
+  internal.log.info({ tools: converter.tools }, 'convert-to');
   await internal.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
   // richdocuments: POST {wopi_url}/cool/convert-to/{ext}, one file part (lib/Service/RemoteService.php).
   const convertRoute = async (req: import('fastify').FastifyRequest, reply: FastifyReply, format: string) => {

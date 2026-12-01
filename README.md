@@ -1,8 +1,8 @@
 # wordcraft-wopi
 
-Open Nextcloud documents and spreadsheets in [WordCraft](https://github.com/storytold/wordcraft) and
-[GridCraft](https://github.com/storytold/gridcraft) instead of Collabora Online, with real-time co-editing, by
-putting a small server where Collabora would be.
+Open Nextcloud documents, spreadsheets and presentations in [WordCraft](https://github.com/storytold/wordcraft),
+[GridCraft](https://github.com/storytold/gridcraft) and [DeckCraft](https://github.com/storytold/deckcraft) instead
+of Collabora Online, with real-time co-editing, by putting a small server where Collabora would be.
 
 Nextcloud's office integration (`richdocuments`) already handles file actions, access tokens, permissions,
 public-share guests, versions, templates and the *New document* menu. It talks to its office server over WOPI.
@@ -18,8 +18,9 @@ edits and saves.
 > | --- | --- | --- |
 > | .docx, .odt | Craft Docs | WordCraft 0.12.0 |
 > | .xlsx | Craft Sheets (alpha) | GridCraft |
+> | .pptx | Craft Slides (alpha) | DeckCraft |
 >
-> Everything else richdocuments offers (presentations, .ods, .csv, drawings…) gets a clear "not supported yet"
+> Everything else richdocuments offers (.ods, .odp, .csv, .ppt, drawings…) gets a clear "not supported yet"
 > message. Upstream WordCraft is designing its own co-editing (RFC-0020), and this server is built so the editors can
 > be swapped once that lands.
 
@@ -27,7 +28,7 @@ edits and saves.
 
 ```
 Nextcloud page ─form POST─▶ :9990 /browser/wc/edit        host page (this repo, host/)
-                               └ same-origin iframe ─▶ Craft Docs or Sheets (editor/<app>/, sha256-pinned)
+                               └ same-origin iframe ─▶ Craft Docs, Sheets or Slides (editor/<app>/, sha256-pinned)
 host page ⇄ Nextcloud   richdocuments' postMessage protocol (Frame_Ready, Document_Loaded, UI_Close…)
 host page ⇄ server      /api/session/:sid/{contents,token,save,events}; wss /relay
 server ─WOPI, proof-signed─▶ Nextcloud /apps/richdocuments/wopi/files/{id}
@@ -80,7 +81,8 @@ Or use the container: `docker build -t wordcraft-wopi .`
 | `DATA_DIR` | Rooms, sessions and saves waiting to be retried. **Holds whole documents**: put it on an encrypted volume |
 | `EDITOR_DIR` | The editors, one folder per app (`docs/`, `sheets/`) as `pnpm fetch-editor` writes them. The image has them at the default, `/app/editor`. A format whose editor is missing opens to the "not supported yet" message |
 | `SAVE_IDLE_MS` / `SAVE_MAX_MS` | Autosave timing: after 1 s of quiet, at most 3 s after the first edit |
-| `WORDCRAFT_CLI` | Upstream WordCraft's command line, for thumbnails and PDF (`/cool/convert-to`). The image has it at the default, `/opt/wordcraft/wordcraft-cli` |
+| `WORDCRAFT_CLI` | Upstream WordCraft's command line, for document thumbnails and PDF (`/cool/convert-to`). The image has it at the default, `/opt/wordcraft/wordcraft-cli` |
+| `DECKCRAFT_CLI` | Upstream DeckCraft's command line, for presentation thumbnails and PDF. The image has it at the default, `/opt/deckcraft/deckcraft-cli` |
 
 Run **one replica** (`strategy: Recreate`). The relay keeps each document's live state in memory, so a rolling
 update would briefly run two relays on the same file. On SIGTERM the server flushes and stops.
@@ -104,12 +106,18 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
 
 ## What it doesn't do (yet)
 
-- **No presentations, and spreadsheets only as .xlsx.** richdocuments offers every type anyway, because its
+- **Spreadsheets only as .xlsx, presentations only as .pptx.** richdocuments offers every type anyway, because its
   file-type list is hardcoded, so the rest open to a clear "not supported yet" message instead of an error. Craft
   Sheets opens .ods (values only, formulas lost), .csv and .xlsm, but saves them all as .xlsx, so it isn't given them.
-- **Craft Sheets is alpha** (about half of its roadmap, by its own count). It keeps formulas, number formats, merged
-  cells, conditional formatting, validation, names, frozen panes, comments and charts in our round trips, but its
-  README says charts are simplified when saved, and every autosave rewrites the file with what it kept.
+  Craft Slides can't open .odp, .ppt or .pptm at all.
+- **Craft Sheets and Craft Slides are alpha** (each about half of its roadmap, by its own count), and every
+  autosave rewrites the file with what the editor kept. In our round trips Sheets keeps formulas, number formats,
+  merged cells, conditional formatting, validation, names, frozen panes, comments and charts, though its README says
+  charts are simplified when saved. Slides keeps text, tables, pictures, shapes, charts and speaker notes; its
+  README says animations are flattened, and it was never tested against a corpus of real decks.
+- **Craft Slides saves twice over.** It hands back its own `.deckcraft` format, for Ctrl+S and for autosaves
+  alike, so the host page asks it for the `.pptx` as well and stores that ([host/storable.ts](host/storable.ts)).
+  Each autosave of a big deck exports it twice; raise `SAVE_IDLE_MS` if that shows.
 - **A viewer can type into a Craft Sheets cell.** Craft Sheets 2.0.0 accepts the read-only switch without enforcing
   it. Nothing a viewer types is saved or reaches anyone else (this server refuses their saves and the relay their
   edits), and the status bar says so.
@@ -123,10 +131,11 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
   refused with a message saying so. A blank *New* file keeps the blank richdocuments writes into it.
 - **No secure view.** Watermarked or hide-download shares are refused: the editor has its own export and download
   paths and couldn't honour those settings.
-- **Thumbnails come from a different WordCraft.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream
-  WordCraft's command line (`cli.lock.json`), because the co-editing fork doesn't publish one. Its layout can differ
-  slightly from the editor's. Conversion is advertised only if a self-test passes at start; without the CLI,
-  Nextcloud shows file icons instead.
+- **Thumbnails come from the upstream editors.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream WordCraft's
+  command line for documents and upstream DeckCraft's for presentations (`cli.lock.json`), because the co-editing
+  fork publishes neither. Their layout can differ slightly from the editors'. Each is used only if its self-test
+  passes at start. Spreadsheets always show Nextcloud's icon: GridCraft's command line draws no images. DeckCraft's
+  tool is large (91 MB), and the image carries it.
 - **No locks.** Nothing is locked, because the pilot has no `files_lock` app.
 - **Closing a tab without ✕ can leave the last few edits unsaved for a while.** Edits made in the last second or
   two before the tab closed stay in the relay (on disk) until the next person opens the document. The internal
@@ -153,7 +162,7 @@ The `results` workflow takes the same measurements against both backends and pub
 summary and its `results` artifact. To take them against a local compose stack:
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5
+python3 -m venv .venv && .venv/bin/pip install python-docx==1.2.0 odfpy==1.4.1 openpyxl==3.1.5 python-pptx==1.0.2
 .venv/bin/python tests/bench/make_corpus.py test-results/corpus   # generated, never committed
 bash compose/up.sh wordcraft                                       # or collabora
 BACKEND=wordcraft CORPUS=test-results/corpus pnpm bench            # test-results/bench-*.json, fidelity-*/
@@ -161,17 +170,18 @@ node scripts/report.mjs test-results > results.md
 ```
 
 - **Footprint** ([tests/bench/footprint.spec.ts](tests/bench/footprint.spec.ts)):
-  - the office container's memory and CPU (`docker stats`), while idle, with one editor, with one workbook open,
-    with five editors in one document, and with five documents;
+  - the office container's memory and CPU (`docker stats`), while idle, with one editor, with one workbook or one
+    deck open, with five editors in one document, and with five documents;
   - how long each cold open takes;
   - what each tab receives from the office server over HTTP and WebSocket, by the time the document opens and over
     the whole scenario;
   - the memory the browser adds (Linux only).
 - **Fidelity** ([tests/bench/fidelity.spec.ts](tests/bench/fidelity.spec.ts)): each corpus file is opened, one
-  word is added (at the end of a document, in an empty cell of a workbook), and the saved file is compared with the
-  original ([tests/bench/structure.ts](tests/bench/structure.ts)). Documents: text, paragraphs, headings, list
-  items, tables, pictures, comments, tracked changes and bold runs. Workbooks: cell text, sheets, formulas, merged
-  ranges, conditional formats, validations, names, charts, comments and frozen panes.
+  word is added (at the end of a document, in an empty cell of a workbook, on the first slide of a deck), and the
+  saved file is compared with the original ([tests/bench/structure.ts](tests/bench/structure.ts)). Documents: text,
+  paragraphs, headings, list items, tables, pictures, comments, tracked changes and bold runs. Workbooks: cell text,
+  sheets, formulas, merged ranges, conditional formats, validations, names, charts, comments and frozen panes.
+  Decks: text, slides, tables, pictures, charts and slides with speaker notes.
 - **Page renders** ([scripts/render-compare.mjs](scripts/render-compare.mjs)): page 1 of every original and saved
   file is drawn by one stand-alone Collabora, so the pixel diff measures the saved file, not each backend's renderer.
   It needs that Collabora on `:9980`; [the workflow](.github/workflows/results.yml) has the `docker run` line.
@@ -181,5 +191,5 @@ several tabs measure the runner more than they would a laptop with working graph
 
 ## Licence
 
-Apache-2.0. See [NOTICE](NOTICE) for the editors and relay this builds on. Based on WordCraft and GridCraft by the
-ArtCraft team, which is not affiliated with this project.
+Apache-2.0. See [NOTICE](NOTICE) for the editors and relay this builds on. Based on WordCraft, GridCraft and
+DeckCraft by the ArtCraft team, which is not affiliated with this project.

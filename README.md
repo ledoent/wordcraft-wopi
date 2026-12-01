@@ -23,6 +23,10 @@ edits and saves.
 > Everything else richdocuments offers (.ods, .odp, .csv, .ppt, drawings…) gets a clear "not supported yet"
 > message. Upstream WordCraft is designing its own co-editing (RFC-0020), and this server is built so the editors can
 > be swapped once that lands.
+>
+> Tested against Nextcloud 35.0.3 with richdocuments 12.0.2 (the compose stack). richdocuments releases are tied to
+> one Nextcloud major each; the mimetype list this server answers is checked against the pinned release
+> (`node scripts/richdocuments-mimetypes.mjs <tag>` regenerates it).
 
 ## How it fits together
 

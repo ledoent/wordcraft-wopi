@@ -1,5 +1,5 @@
 {
-  "source": "nextcloud/richdocuments v10.3.2 lib/Capabilities.php (mimetype constants only)",
+  "source": "nextcloud/richdocuments v12.0.2 lib/Capabilities.php (mimetype constants only)",
   "MIMETYPES": [
     "application/vnd.oasis.opendocument.text",
     "application/vnd.oasis.opendocument.spreadsheet",
@@ -48,6 +48,7 @@
   "MIMETYPES_OPTIONAL": [
     "image/svg+xml",
     "application/pdf",
+    "application/epub+zip",
     "text/plain",
     "text/markdown",
     "text/spreadsheet"

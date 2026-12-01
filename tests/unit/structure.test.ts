@@ -166,9 +166,51 @@ describe('structureOf (.xlsx)', () => {
   });
 });
 
+const DECK_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+const pptx = (slides: string[], extra: Record<string, string> = {}) =>
+  zipOf({
+    // Slides listed out of file order: the reader follows the presentation's order.
+    'ppt/presentation.xml': `<p:presentation ${DECK_NS}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${slides.length - i}"/>`).join('')}</p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships>${slides.map((_, i) => `<Relationship Target="slides/slide${i + 1}.xml" Id="rId${slides.length - i}"/>`).join('')}</Relationships>`,
+    ...Object.fromEntries(slides.map((xml, i) => [`ppt/slides/slide${i + 1}.xml`, `<p:sld ${DECK_NS}><p:cSld><p:spTree>${xml}</p:spTree></p:cSld></p:sld>`])),
+    ...extra,
+  });
+const sp = (...paragraphs: string[]) => `<p:sp><p:txBody>${paragraphs.map((t) => (t ? `<a:p><a:r><a:t>${t}</a:t></a:r></a:p>` : '<a:p/>')).join('')}</p:txBody></p:sp>`;
+
+describe('structureOf (.pptx)', () => {
+  it('reads each slide’s paragraphs in the presentation’s order, and counts tables, pictures and charts', async () => {
+    const s = await structureOf(
+      await pptx([
+        sp('Quarterly &amp; yearly', '', 'Second line'),
+        `${sp('Budget')}<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:pic></p:pic><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame>`,
+      ]),
+    );
+    expect(s).toMatchObject({ format: 'pptx', slides: 2, tables: 1, pictures: 1, charts: 1, notes: 0 });
+    expect(s.text).toBe('Quarterly & yearly\nSecond line\nBudget\nCell');
+  });
+
+  it('counts slides with speaker notes: text in the notes body, not the slide image or number', async () => {
+    const notes = (body: string) =>
+      `<p:notes ${DECK_NS}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${body}</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>2</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`;
+    const s = await structureOf(
+      await pptx([sp('One'), sp('Two')], {
+        'ppt/slides/_rels/slide1.xml.rels': '<Relationships><Relationship Id="rId2" Target="../notesSlides/notesSlide1.xml"/></Relationships>',
+        'ppt/notesSlides/notesSlide1.xml': notes('Mention the numbers'),
+        'ppt/slides/_rels/slide2.xml.rels': '<Relationships><Relationship Id="rId2" Target="../notesSlides/notesSlide2.xml"/></Relationships>',
+        'ppt/notesSlides/notesSlide2.xml': notes(' '),
+      }),
+    );
+    expect(s).toMatchObject({ slides: 2, notes: 1, text: 'One\nTwo' });
+  });
+
+  it('drops a marker a test typed from the text', async () => {
+    expect(await structureOf(await pptx([sp('Title RTMARK', 'RTMARK')]), 'RTMARK')).toMatchObject({ text: 'Title' });
+  });
+});
+
 describe('structureOf', () => {
   it('refuses a zip that is none of them', async () => {
-    await expect(structureOf(await zipOf({ 'a.txt': 'x' }))).rejects.toThrow('neither .docx, .xlsx nor .odt');
+    await expect(structureOf(await zipOf({ 'a.txt': 'x' }))).rejects.toThrow('neither .docx, .xlsx, .pptx nor .odt');
   });
 });
 

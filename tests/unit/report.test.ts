@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const counts = { paragraphs: 3, headings: 1, listItems: 0, tables: 0, pictures: 0, comments: 0, trackedChanges: 2, boldRuns: 1 };
 const book = { sheets: 2, cells: 20, formulas: 7, merges: 1, conditionalFormats: 1, validations: 1, names: 1, charts: 1, comments: 1, frozenPanes: 1 };
+const deck = { slides: 5, tables: 1, pictures: 1, charts: 1, notes: 1 };
 
 function results(): string {
   const dir = mkdtempSync(join(tmpdir(), 'report-'));
@@ -18,8 +19,8 @@ function results(): string {
   json('bench-collabora.json', { imageMiB: 1258, scenarios: { idle: { memMiB: { avg: 547, max: 550 }, cpuPct: { avg: 1, max: 2 } }, oneEditor: editing([9100, 8300], [1.5], [6.2]) } });
   // Collabora: two opens, so the median is their mean. WordCraft's run lost its docker stats for one scenario: no figures, not zeros.
   json('bench-wordcraft.json', { imageMiB: 432, scenarios: { idle: { samples: 0, memMiB: null, cpuPct: null }, oneEditor: editing([7800, 7000, 9000], [15.9], [16]) } });
-  json('fidelity-collabora/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: true, before: counts, after: counts }, 'b.xlsx': { formatKept: true, textIdentical: true, before: book, after: book } } });
-  json('fidelity-wordcraft/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: false, before: counts, after: { ...counts, trackedChanges: 0 } }, 'b.xlsx': { formatKept: true, textIdentical: true, before: book, after: { ...book, charts: 0 } } } });
+  json('fidelity-collabora/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: true, before: counts, after: counts }, 'b.xlsx': { formatKept: true, textIdentical: true, before: book, after: book }, 'c.pptx': { formatKept: true, textIdentical: true, before: deck, after: deck } } });
+  json('fidelity-wordcraft/results.json', { files: { 'a.docx': { formatKept: true, textIdentical: false, before: counts, after: { ...counts, trackedChanges: 0 } }, 'b.xlsx': { formatKept: true, textIdentical: true, before: book, after: { ...book, charts: 0 } }, 'c.pptx': { formatKept: true, textIdentical: true, before: deck, after: { ...deck, notes: 0 } } } });
   json('render/render-compare.json', { 'a.docx': { collabora: { changedPct: 0.07, sizeChanged: false }, wordcraft: { changedPct: 0.98, sizeChanged: true } } });
   return execFileSync('node', ['scripts/report.mjs', dir], { encoding: 'utf8' });
 }
@@ -51,5 +52,10 @@ describe('report.mjs', () => {
     expect(md).toContain('### Spreadsheets\n\n| File | Backend | Format kept | Text identical | Sheets | Cells | Formulas | Merged ranges | Conditional formats | Validations | Names | Charts | Comments | Frozen panes |');
     expect(row('| b.xlsx | wordcraft |')).toBe('| b.xlsx | wordcraft | yes | yes | 2 | 20 | 7 | 1 | 1 | 1 | 1 | **1 → 0** | 1 | 1 |');
     expect(md.indexOf('### Documents')).toBeLessThan(md.indexOf('### Spreadsheets'));
+  });
+
+  it('gives decks their own table too', () => {
+    expect(md).toContain('### Presentations\n\n| File | Backend | Format kept | Text identical | Slides | Tables | Pictures | Charts | Slides with notes |');
+    expect(row('| c.pptx | wordcraft |')).toBe('| c.pptx | wordcraft | yes | yes | 5 | 1 | 1 | 1 | **1 → 0** |');
   });
 });

@@ -1,10 +1,10 @@
 // What a round trip can lose, counted from the file's own XML. Documents: paragraphs, headings,
 // list items, tables, pictures, comments, tracked changes, bold runs and the text. Workbooks:
 // sheets, cells, formulas, merged ranges, conditional formats, validations, names, charts,
-// comments and frozen panes.
+// comments and frozen panes. Decks: slides, tables, pictures, charts, speaker notes and the text.
 import JSZip from 'jszip';
 
-export type Structure = DocumentStructure | WorkbookStructure;
+export type Structure = DocumentStructure | WorkbookStructure | DeckStructure;
 
 export interface DocumentStructure {
   format: 'docx' | 'odt';
@@ -35,6 +35,18 @@ export interface WorkbookStructure {
   charts: number;
   comments: number;
   frozenPanes: number;
+}
+
+export interface DeckStructure {
+  format: 'pptx';
+  /** Each slide's paragraphs, a line each, slides in order. Speaker notes are counted, not read. */
+  text: string;
+  slides: number;
+  tables: number;
+  pictures: number;
+  charts: number;
+  /** Slides with speaker notes. */
+  notes: number;
 }
 
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
@@ -188,20 +200,56 @@ async function xlsx(zip: JSZip, workbook: string, ignore?: string): Promise<Work
   return s;
 }
 
-/** What `bytes` hold: a .docx, .odt or .xlsx. `ignore`: workbook cells containing this text (a
- * marker a test typed) are left out of the counts and the text. */
+const A_PARAGRAPH = /<a:p>[\s\S]*?<\/a:p>|<a:p\/>/g;
+const A_TEXT = /<a:t>([^<]*)<\/a:t>/g;
+
+async function pptx(zip: JSZip, presentation: string, ignore?: string): Promise<DeckStructure> {
+  const read = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
+  const rels = relationships(await read('ppt/_rels/presentation.xml.rels'));
+  const slides = [...presentation.matchAll(/<p:sldId\b([^>]*)\/?>/g)].map((m) => `ppt/${(rels.get(/\br:id="([^"]+)"/.exec(m[1]!)?.[1]) ?? '').replace(/^\/?(ppt\/)?/, '')}`);
+  const s: DeckStructure = { format: 'pptx', text: '', slides: slides.length, tables: 0, pictures: 0, charts: 0, notes: 0 };
+  const lines: string[] = [];
+  for (const path of slides) {
+    const xml = await read(path);
+    for (const p of xml.match(A_PARAGRAPH) ?? []) {
+      let line = unescapeXml([...p.matchAll(A_TEXT)].map((t) => t[1]).join(''));
+      if (ignore) line = line.replaceAll(ignore, '').trim();
+      if (line) lines.push(line);
+    }
+    s.tables += count(xml, /<a:tbl>/g);
+    s.pictures += count(xml, /<p:pic>/g);
+    s.charts += count(xml, /<c:chart\b/g);
+    const slideRels = await read(path.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels'));
+    const notesTarget = /Target="([^"]*notesSlide\d+\.xml)"/.exec(slideRels)?.[1];
+    if (notesTarget) {
+      const notes = await read(`ppt/notesSlides/${notesTarget.split('/').pop()}`);
+      // A notes page's body placeholder holds the notes; the slide image and number aren't notes.
+      const body = [...notes.matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)].map((m) => m[0]).filter((sp) => /<p:ph type="body"/.test(sp));
+      if (body.some((sp) => [...sp.matchAll(A_TEXT)].some((t) => t[1]!.trim()))) s.notes++;
+    }
+  }
+  s.text = lines.join('\n');
+  return s;
+}
+
+/** What `bytes` hold: a .docx, .odt, .xlsx or .pptx. `ignore`: text a test typed to force a save,
+ * left out of what is compared (a workbook cell holding it isn't counted; a deck drops it from its
+ * paragraphs). */
 export async function structureOf(bytes: Buffer, ignore?: string): Promise<Structure> {
   const zip = await JSZip.loadAsync(bytes);
   const doc = await zip.file('word/document.xml')?.async('string');
   if (doc) return docx(zip, doc);
   const workbook = await zip.file('xl/workbook.xml')?.async('string');
   if (workbook) return xlsx(zip, workbook, ignore);
+  const presentation = await zip.file('ppt/presentation.xml')?.async('string');
+  if (presentation) return pptx(zip, presentation, ignore);
   const content = await zip.file('content.xml')?.async('string');
   if (content) return odt(zip, content);
-  throw new Error('neither .docx, .xlsx nor .odt');
+  throw new Error('neither .docx, .xlsx, .pptx nor .odt');
 }
 
-/** The text of a .docx or .odt (one line per paragraph), or of an .xlsx (a row of cells per line). */
+/** The text of a .docx or .odt (one line per paragraph), an .xlsx (a row of cells per line) or a
+ * .pptx (a paragraph per line). */
 export async function documentText(bytes: Buffer): Promise<string> {
   return (await structureOf(bytes)).text;
 }

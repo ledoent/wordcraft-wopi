@@ -18,8 +18,8 @@ importers:
         specifier: 10.1.11
         version: 10.1.11
       craft-collab-embed:
-        specifier: github:ledoent/craft-collab-embed#5bdf19837a6a3a3cbbb98180ec4a2ee06e946337
-        version: https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5bdf19837a6a3a3cbbb98180ec4a2ee06e946337
+        specifier: github:ledoent/craft-collab-embed#5a4ca086ca898fe3e82b1309cea0e57f523b2496
+        version: https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5a4ca086ca898fe3e82b1309cea0e57f523b2496
       fastify:
         specifier: 5.12.8
         version: 5.12.8
@@ -627,8 +627,8 @@ packages:
   core-util-is@1.0.3:
     resolution: {integrity: sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ==}
 
-  craft-collab-embed@https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5bdf19837a6a3a3cbbb98180ec4a2ee06e946337:
-    resolution: {tarball: https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5bdf19837a6a3a3cbbb98180ec4a2ee06e946337}
+  craft-collab-embed@https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5a4ca086ca898fe3e82b1309cea0e57f523b2496:
+    resolution: {tarball: https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5a4ca086ca898fe3e82b1309cea0e57f523b2496}
     version: 2.0.0
     engines: {node: '>=18'}
 
@@ -1806,7 +1806,7 @@ snapshots:
 
   core-util-is@1.0.3: {}
 
-  craft-collab-embed@https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5bdf19837a6a3a3cbbb98180ec4a2ee06e946337:
+  craft-collab-embed@https://codeload.github.com/ledoent/craft-collab-embed/tar.gz/5a4ca086ca898fe3e82b1309cea0e57f523b2496:
     dependencies:
       ws: 8.22.0
     transitivePeerDependencies:

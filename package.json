@@ -26,7 +26,7 @@
     "@fastify/formbody": "9.0.2",
     "@fastify/multipart": "10.1.9",
     "@fastify/static": "10.1.11",
-    "craft-collab-embed": "github:ledoent/craft-collab-embed#5bdf19837a6a3a3cbbb98180ec4a2ee06e946337",
+    "craft-collab-embed": "github:ledoent/craft-collab-embed#5a4ca086ca898fe3e82b1309cea0e57f523b2496",
     "fastify": "5.12.8"
   },
   "devDependencies": {

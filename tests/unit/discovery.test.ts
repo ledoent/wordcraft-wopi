@@ -3,18 +3,19 @@ import { readFileSync } from 'node:fs';
 import { DOMParser } from '@xmldom/xmldom';
 import xpath from 'xpath';
 import { describe, expect, it } from 'vitest';
-import { EDITABLE, RICHDOCUMENTS_MIMETYPES } from '../../src/mimetypes.js';
+import { APPS, EDITABLE, RICHDOCUMENTS_MIMETYPES, type App } from '../../src/mimetypes.js';
 import { capabilities, discoveryXml, hostPage } from '../../src/pages.js';
 import { ProofKeys } from '../../src/proof.js';
 
 const rd = JSON.parse(readFileSync(new URL('../fixtures/richdocuments-10.3.2-mimetypes.json', import.meta.url), 'utf8')) as Record<string, string[]>;
 const keys = new ProofKeys(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
-const xml = discoveryXml('https://office.example', keys.discoveryAttributes());
+const xml = discoveryXml('https://office.example', keys.discoveryAttributes(), new Set(APPS));
 const doc = new DOMParser().parseFromString(xml, 'text/xml');
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /** richdocuments' rule (lib/WOPI/Parser.php): the first action of the app named by the mimetype. */
-function urlsrc(mimetype: string): string | null {
-  const actions = xpath.select(`/wopi-discovery/net-zone/app[@name='${mimetype}']/action`, doc as unknown as Node) as Element[];
+function urlsrc(mimetype: string, from: typeof doc = doc): string | null {
+  const actions = xpath.select(`/wopi-discovery/net-zone/app[@name='${mimetype}']/action`, from as unknown as Node) as Element[];
   return actions[0]?.getAttribute('urlsrc') ?? null;
 }
 
@@ -26,8 +27,18 @@ describe('discovery', () => {
     expect(new Set(RICHDOCUMENTS_MIMETYPES)).toEqual(new Set(every));
   });
 
-  it('sends .docx and .odt to the editor, everything else to the unsupported page', () => {
-    for (const m of every) expect(urlsrc(m)).toBe(Object.hasOwn(EDITABLE, m) ? 'https://office.example/browser/wc/edit?' : 'https://office.example/browser/wc/unsupported?');
+  it('sends what an editor edits (.docx, .odt, .xlsx) to the editor page, everything else to the unsupported page', () => {
+    for (const m of every) expect(urlsrc(m), m).toBe(Object.hasOwn(EDITABLE, m) ? 'https://office.example/browser/wc/edit?' : 'https://office.example/browser/wc/unsupported?');
+    expect(urlsrc(XLSX)).toBe('https://office.example/browser/wc/edit?');
+    for (const m of ['application/vnd.oasis.opendocument.spreadsheet', 'text/csv', 'application/vnd.ms-excel.sheet.macroEnabled.12', 'application/vnd.ms-excel']) {
+      expect(urlsrc(m), m).toBe('https://office.example/browser/wc/unsupported?');
+    }
+  });
+
+  it('sends a format to the unsupported page when its editor isn’t installed', () => {
+    const docsOnly = new DOMParser().parseFromString(discoveryXml('https://office.example', keys.discoveryAttributes(), new Set<App>(['docs'])), 'text/xml');
+    expect(urlsrc(XLSX, docsOnly)).toBe('https://office.example/browser/wc/unsupported?');
+    expect(urlsrc('application/vnd.oasis.opendocument.text', docsOnly)).toBe('https://office.example/browser/wc/edit?');
   });
 
   it('ends each urlsrc in "?" (richdocuments appends WOPISrc=… directly)', () => {
@@ -46,7 +57,7 @@ describe('discovery', () => {
 
   it('names the zone after the scheme', () => {
     expect(xml).toContain('net-zone name="external-https"');
-    expect(discoveryXml('http://office.localhost:8080', keys.discoveryAttributes())).toContain('net-zone name="external-http"');
+    expect(discoveryXml('http://office.localhost:8080', keys.discoveryAttributes(), new Set(APPS))).toContain('net-zone name="external-http"');
   });
 });
 

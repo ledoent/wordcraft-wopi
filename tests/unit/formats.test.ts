@@ -1,24 +1,89 @@
 import JSZip from 'jszip';
-import { docx, odt } from './fixtures.js';
+import { docx, odt, otherZip, pptx, withPart, xlsx } from './fixtures.js';
 import { describe, expect, it } from 'vitest';
-import { extensionOf, sniffContainer } from '../../src/mimetypes.js';
+import { damage, editableList, extensionOf, sniffFormat, unsupportedMessage } from '../../src/mimetypes.js';
 import { encodeUtf7 } from '../../src/utf7.js';
 import { parseWopiSrc, WopiError } from '../../src/wopi-client.js';
+import { zipEntries, zipEntry } from '../../src/zip.js';
 
-describe('sniffContainer', () => {
-  it('tells OOXML, ODF and anything else apart', async () => {
-    expect(sniffContainer(await docx())).toBe('ooxml');
-    expect(sniffContainer(await odt())).toBe('odf');
-    expect(sniffContainer(new TextEncoder().encode('%PDF-1.7 …'))).toBeNull();
+const text = (s: string) => new TextEncoder().encode(s);
+
+describe('zip', () => {
+  it('lists entries and reads stored and deflated ones, even after a comment', async () => {
     const zip = new JSZip();
-    zip.file('a.txt', 'x');
-    expect(sniffContainer(await zip.generateAsync({ type: 'uint8array' }))).toBeNull();
+    zip.file('a.txt', 'stored', { compression: 'STORE' });
+    zip.file('b.txt', 'deflated '.repeat(50), { compression: 'DEFLATE' });
+    const bytes = await zip.generateAsync({ type: 'uint8array', comment: 'a zip comment' });
+    const entries = zipEntries(bytes)!;
+    expect([...entries.keys()]).toEqual(['a.txt', 'b.txt']);
+    expect(new TextDecoder().decode(zipEntry(bytes, entries, 'a.txt')!)).toBe('stored');
+    expect(new TextDecoder().decode(zipEntry(bytes, entries, 'b.txt')!)).toBe('deflated '.repeat(50));
+    expect(zipEntry(bytes, entries, 'missing')).toBeNull();
+  });
+
+  it('refuses what isn’t a zip, and entries bigger than allowed', async () => {
+    expect(zipEntries(text('PK\u0003\u0004 but nothing else'))).toBeNull();
+    expect(zipEntries(new Uint8Array(0))).toBeNull();
+    const bytes = await xlsx('x'.repeat(5000));
+    expect(zipEntry(bytes, zipEntries(bytes)!, 'xl/worksheets/sheet1.xml', 1000)).toBeNull();
+  });
+});
+
+describe('sniffFormat', () => {
+  it('tells each office format apart by its main part or ODF mimetype', async () => {
+    expect(sniffFormat(await docx())).toBe('docx');
+    expect(sniffFormat(await xlsx())).toBe('xlsx');
+    expect(sniffFormat(await pptx())).toBe('pptx');
+    expect(sniffFormat(await odt())).toBe('odt');
+    expect(sniffFormat(await odt('spreadsheet'))).toBe('ods');
+    expect(sniffFormat(await odt('presentation'))).toBe('odp');
+  });
+
+  it('knows nothing else: PDF, text, another kind of zip (a .deckcraft)', async () => {
+    expect(sniffFormat(text('%PDF-1.7 …'))).toBeNull();
+    expect(sniffFormat(text('just text'))).toBeNull();
+    expect(sniffFormat(await otherZip())).toBeNull();
   });
 
   it('reads extensions case-insensitively', () => {
     expect(extensionOf('Report.DOCX')).toBe('docx');
     expect(extensionOf('.hidden')).toBe('');
     expect(extensionOf('noext')).toBe('');
+  });
+});
+
+describe('damage', () => {
+  it('passes whole packages, including a self-closed ODF root and richdocuments’ empty .pptx', async () => {
+    expect(damage(await docx(), 'docx')).toBeNull();
+    expect(damage(await xlsx(), 'xlsx')).toBeNull();
+    expect(damage(await pptx(), 'pptx')).toBeNull();
+    expect(damage(await odt(), 'odt')).toBeNull();
+  });
+
+  it('names what is wrong: another format inside, a broken main part, not a zip', async () => {
+    expect(damage(await docx(), 'xlsx')).toMatch(/isn't a \.xlsx file/);
+    expect(damage(text('not a zip'), 'xlsx')).toMatch(/isn't a \.xlsx file/);
+    expect(damage(await withPart(await xlsx(), 'xl/workbook.xml', '<workbook><sheets><sheet name="Cut" r:id="rId1"'), 'xlsx')).toMatch(/cut short or broken/);
+    expect(damage(await withPart(await pptx(), 'ppt/presentation.xml', '<p:presentation><p:sldIdLst>'), 'pptx')).toMatch(/cut short or broken/);
+    expect(damage(await withPart(await docx(), 'word/document.xml', '<w:body/>'), 'docx')).toMatch(/cut short or broken/);
+  });
+
+  it('notices a main part whose compressed data is corrupt', async () => {
+    const bytes = await xlsx('y'.repeat(4000));
+    const entries = zipEntries(bytes)!;
+    const e = entries.get('xl/workbook.xml')!;
+    const corrupt = bytes.slice();
+    const start = e.localOffset + 30 + 'xl/workbook.xml'.length;
+    corrupt.fill(0xff, start, start + Math.min(40, e.compressedSize));
+    expect(damage(corrupt, 'xlsx')).toMatch(/can't be read|cut short/);
+  });
+});
+
+describe('messages', () => {
+  it('lists what the installed editors open', () => {
+    expect(editableList(new Set(['docs']))).toBe('.docx and .odt');
+    expect(editableList(new Set(['docs', 'sheets']))).toBe('.docx, .odt and .xlsx');
+    expect(unsupportedMessage('ods', new Set(['docs', 'sheets']))).toBe("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
   });
 });
 

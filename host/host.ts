@@ -1,6 +1,7 @@
 // The page richdocuments frames. It speaks richdocuments' postMessage protocol to Nextcloud (as
-// Collabora's page would), runs WordCraft through the craft-collab-embed SDK in a same-origin
-// iframe, and sends saves to the shim, which stores them in Nextcloud over WOPI.
+// Collabora's page would), runs the suite's editor for the file (Craft Docs, Sheets or Slides)
+// through the craft-collab-embed SDK in a same-origin iframe, and sends saves to the shim, which
+// stores them in Nextcloud over WOPI.
 
 import { createEditor, type CraftEditor } from 'craft-collab-embed';
 import { gatedWebSocket, SaveGate, type Upload } from './save-gate.js';
@@ -14,6 +15,7 @@ interface Config {
   role?: 'edit' | 'view';
   baseFileName?: string;
   ext?: string;
+  app?: 'docs' | 'sheets' | 'slides';
   name?: string;
   lang?: string;
   closeButton?: boolean;
@@ -200,7 +202,7 @@ async function run(): Promise<void> {
     if (!editing || !loaded) return true;
     await settled();
     if (!force && pending === 0 && currentRev <= persistedRev) return true;
-    const { blob, name } = await editor.getDocument(cfg.ext as 'docx' | 'odt');
+    const { blob, name } = await editor.getDocument(cfg.ext as Parameters<CraftEditor['getDocument']>[0]);
     const bytes = await blob.arrayBuffer();
     return upload({ bytes, name: name.endsWith(`.${cfg.ext}`) ? name : cfg.baseFileName!, saveAs: false }, currentRev, { reason, force });
   }
@@ -210,7 +212,7 @@ async function run(): Promise<void> {
   // `collab.WebSocket` is a CollabLink option the SDK's typings leave out (craft-collab-embed.js:493).
   type Options = NonNullable<Parameters<typeof createEditor>[1]>;
   const editor: CraftEditor = createEditor($('wc-editor'), {
-    app: 'docs',
+    app: cfg.app ?? 'docs',
     src: cfg.editorSrc,
     document: api('contents'),
     documentName: cfg.baseFileName,
@@ -262,9 +264,12 @@ async function run(): Promise<void> {
   function documentLoaded(): void {
     if (loaded) return;
     loaded = true;
+    // Craft Sheets 2.0.0 accepts setReadOnly but still lets cells be typed into. Nothing a viewer
+    // types is saved or shared either way (the shim refuses their saves, the relay their edits),
+    // and the status says so.
     if (cfg.role !== 'edit') void editor.setReadOnly(true);
     post('App_LoadingStatus', { Status: 'Document_Loaded', DocumentLoadedTime: Date.now() });
-    say(cfg.role === 'edit' ? '' : 'Read only');
+    say(cfg.role === 'edit' ? '' : "Read only: changes aren't saved");
   }
 
   if (!collab) {

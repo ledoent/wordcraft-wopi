@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { EventHub, type HostEvent } from '../../src/events.js';
 import { Office, OpenRefused, tokenExpiry, type RelayLike, type WopiLike } from '../../src/office.js';
 import { State } from '../../src/state.js';
 import { parseWopiSrc, type FileInfo, type PutOptions, type PutResult } from '../../src/wopi-client.js';
-import { docx, odt } from './fixtures.js';
+import { docx, odt, pptx, withPart, xlsx } from './fixtures.js';
 
 const ALLOWED = ['http://nc.test'];
 const SRC = 'http://nc.test/index.php/apps/richdocuments/wopi/files/42_ocx';
@@ -24,6 +24,8 @@ class FakeNextcloud implements WopiLike {
   /** Status to answer the next PutFile calls with, per token (default: compare timestamps). */
   putStatus = new Map<string, number[]>();
   relative: string[] = [];
+  /** GetFile calls. */
+  gets = 0;
   private tick = 0;
 
   parse(raw: string) {
@@ -33,6 +35,7 @@ class FakeNextcloud implements WopiLike {
     return { BaseFileName: 'Plan.docx', UserId: `user-${token}`, UserFriendlyName: `User ${token}`, UserCanWrite: true, LastModifiedTime: this.mtime, PostMessageOrigin: 'http://nc.test/', ...this.info.get(token) };
   }
   async getFile(): Promise<Uint8Array> {
+    this.gets++;
     return this.content;
   }
   async getTemplate(): Promise<Uint8Array> {
@@ -57,16 +60,17 @@ class FakeNextcloud implements WopiLike {
   }
 }
 
+/** The relay's rooms, keyed as it keys them: by app and document. */
 class FakeRelay implements RelayLike {
   rooms = new Map<string, RelayRoomInfo>();
   dropped: string[] = [];
-  async inspect(_app: string, doc: string) {
-    return this.rooms.get(doc) ?? null;
+  async inspect(app: string, doc: string) {
+    return this.rooms.get(`${app}/${doc}`) ?? null;
   }
-  async dropRoom(_app: string, doc: string) {
-    if ((this.rooms.get(doc)?.people.length ?? 0) > 0) return false;
-    this.rooms.delete(doc);
-    this.dropped.push(doc);
+  async dropRoom(app: string, doc: string) {
+    if ((this.rooms.get(`${app}/${doc}`)?.people.length ?? 0) > 0) return false;
+    this.rooms.delete(`${app}/${doc}`);
+    this.dropped.push(`${app}/${doc}`);
     return true;
   }
   closeAll() {
@@ -76,8 +80,8 @@ class FakeRelay implements RelayLike {
     return 0;
   }
   /** A room with a snapshot at `rev` and `people` in it. */
-  set(doc: string, rev: number, people = 0) {
-    this.rooms.set(doc, { rev, savedRev: rev, lastSaved: null, hasSnapshot: true, people: Array.from({ length: people }, (_, i) => ({ client: `c${i}`, sub: `s${i}`, name: `P${i}`, role: 'edit' as const, color: i })) });
+  set(doc: string, rev: number, people = 0, app = 'docs') {
+    this.rooms.set(`${app}/${doc}`, { rev, savedRev: rev, lastSaved: null, hasSnapshot: true, people: Array.from({ length: people }, (_, i) => ({ client: `c${i}`, sub: `s${i}`, name: `P${i}`, role: 'edit' as const, color: i })) });
   }
 }
 
@@ -104,7 +108,7 @@ beforeEach(async () => {
   hub = new RecordingHub();
   state = new State(dir, Buffer.alloc(32, 7));
   clock = Date.parse('2026-11-30T10:00:00Z');
-  office = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, now: () => clock });
+  office = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, apps: new Set(['docs', 'sheets']), now: () => clock });
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -139,8 +143,64 @@ describe('opening', () => {
     await expect(open('w')).rejects.toBeInstanceOf(OpenRefused);
     nc.info.set('h', { DisableExport: true, HideExportOption: true });
     await expect(open('h')).rejects.toBeInstanceOf(OpenRefused);
+    nc.info.set('x', { BaseFileName: 'Scores.ods' });
+    await expect(open('x')).rejects.toThrow("WordCraft can't open .ods files yet. It opens .docx, .odt and .xlsx files.");
+  });
+
+  it('refuses a format whose editor isn’t installed', async () => {
+    const docsOnly = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, apps: new Set(['docs']), now: () => clock });
     nc.info.set('x', { BaseFileName: 'Budget.xlsx' });
-    await expect(open('x')).rejects.toThrow(/xlsx/);
+    nc.content = await xlsx();
+    await expect(docsOnly.open({ wopiSrc: SRC, accessToken: 'x', accessTokenTtl: 0, lang: 'en', readonly: false, closeButton: false })).rejects.toThrow(/\.xlsx files yet\. It opens \.docx and \.odt/);
+  });
+
+  it('opens .xlsx in Craft Sheets: its rooms, join tokens and clean-up are the sheets app’s', async () => {
+    nc.info.set('s', { BaseFileName: 'Budget.xlsx' });
+    nc.content = await xlsx();
+    const { session } = await open('s');
+    expect([session.app, session.ext, session.mode]).toEqual(['sheets', 'xlsx', 'collab']);
+    const claims = verifyToken(SECRET, (office.joinToken(session.sid) as { token: string }).token, Math.floor(clock / 1000));
+    expect(claims).toMatchObject({ doc: 'ocx:42:g1', app: 'sheets' });
+    relay.set('ocx:42:g1', 2, 0, 'sheets');
+    expect(await office.roomsWithUnsavedOps()).toBe(1);
+    const r = await office.save(session.sid, { bytes: await xlsx('saved'), name: 'Budget.xlsx', saveAs: false, rev: 2, reason: 'autosave', force: false });
+    expect(r).toEqual({ status: 'saved', rev: 2 });
+    expect(await office.roomsWithUnsavedOps()).toBe(0);
+  });
+
+  it('won’t load a damaged file into a new room: an editor would show it empty and autosave that over it', async () => {
+    nc.content = new TextEncoder().encode('not a zip at all');
+    await expect(open('a')).rejects.toThrow(/damaged \(it isn't a \.docx file inside\)/);
+    nc.content = await withPart(await docx(), 'word/document.xml', '<w:document><w:body><w:p>');
+    await expect(open('a')).rejects.toThrow(/damaged \(its word\/document\.xml is cut short or broken\)/);
+    expect(state.sessions.size).toBe(0);
+    // A viewer opens it on its own (nothing can be saved), and an existing room isn't re-read.
+    nc.info.set('v', { UserCanWrite: false });
+    expect((await open('v')).session.mode).toBe('standalone');
+    relay.set('ocx:42:g1', 1, 1);
+    expect((await open('b')).session.mode).toBe('collab');
+  });
+
+  it('hands the page the bytes it checked, instead of reading the file twice', async () => {
+    const { session } = await open('a');
+    expect(nc.gets).toBe(1);
+    expect(await office.contents(session.sid)).toEqual(nc.content);
+    expect(nc.gets).toBe(1);
+    await office.contents(session.sid);
+    expect(nc.gets).toBe(2);
+  });
+
+  it('a file renamed into another editor’s format starts over in its rooms, once nothing is unsaved', async () => {
+    await open('a');
+    relay.set('ocx:42:g1', 3, 0); // the .docx room: three edits, none saved
+    nc.info.set('s', { BaseFileName: 'Plan.xlsx' });
+    nc.content = await xlsx();
+    await expect(open('s')).rejects.toThrow(/still open under its old name/);
+    relay.set('ocx:42:g1', 0, 0); // everything saved
+    const { session } = await open('s');
+    expect([session.app, session.generation]).toEqual(['sheets', 2]);
+    expect(relay.dropped).toEqual(['docs/ocx:42:g1']);
+    expect(state.files.get('ocx:42')!.app).toBe('sheets');
   });
 
   it('copies a new document’s template into it before opening (as coolwsd does)', async () => {
@@ -167,7 +227,7 @@ describe('rooms and generations', () => {
     later(120_000);
     const { session: b } = await open('b');
     expect(b.generation).toBe(2);
-    expect(relay.dropped).toEqual(['ocx:42:g1']);
+    expect(relay.dropped).toEqual(['docs/ocx:42:g1']);
     expect(hub.sent.some((s) => s.sid === a.sid && s.event.type === 'reload')).toBe(true);
   });
 
@@ -191,7 +251,7 @@ describe('rooms and generations', () => {
     later(120_000);
     const [x, y] = await Promise.all([open('b'), open('c')]);
     expect([x.session.generation, y.session.generation]).toEqual([2, 2]);
-    expect(relay.dropped).toEqual(['ocx:42:g1']);
+    expect(relay.dropped).toEqual(['docs/ocx:42:g1']);
   });
 
   it('issues join tokens for the session’s own room and role, and none for a stale generation', async () => {
@@ -223,6 +283,17 @@ describe('saving', () => {
     expect(await office.save(session.sid, { ...base, bytes: await docx(), name: 'Plan.odt' })).toEqual({ status: 'download' });
     expect(await office.save(session.sid, { ...base, saveAs: true, bytes: await docx(), name: 'Plan (my copy).docx' })).toEqual({ status: 'saved-as', name: 'Plan (my copy).docx' });
     expect(nc.puts).toHaveLength(0);
+  });
+
+  it('never lets one OOXML format replace another, whatever the name says', async () => {
+    nc.info.set('s', { BaseFileName: 'Budget.xlsx' });
+    nc.content = await xlsx();
+    const { session } = await open('s');
+    const base = { saveAs: false, rev: 1, reason: 'user' as const, force: false, name: 'Budget.xlsx' };
+    expect(await office.save(session.sid, { ...base, bytes: await docx() })).toEqual({ status: 'download' });
+    expect(await office.save(session.sid, { ...base, bytes: await pptx() })).toEqual({ status: 'download' });
+    expect((await office.save(session.sid, { ...base, bytes: await xlsx() })).status).toBe('saved');
+    expect(nc.puts).toHaveLength(1);
   });
 
   it('refuses saves from viewers and old versions on the server, whatever the page sends', async () => {
@@ -290,6 +361,19 @@ describe('saving', () => {
     expect(again.files.get('ocx:42')!.persistedRev).toBe(3);
     const wrongKey = new State(dir, Buffer.alloc(32, 8));
     expect(wrongKey.sessions.size).toBe(0);
+  });
+
+  it('reads state written before Sheets as Docs', async () => {
+    const { session } = await open('a');
+    state.flush();
+    for (const name of ['sessions.json', 'files.json']) {
+      const path = join(dir, 'state', name);
+      const rows = JSON.parse(readFileSync(path, 'utf8')) as Array<Record<string, unknown>>;
+      writeFileSync(path, JSON.stringify(rows.map(({ app: _app, ...rest }) => rest)));
+    }
+    const again = new State(dir, Buffer.alloc(32, 7));
+    expect(again.sessions.get(session.sid)!.app).toBe('docs');
+    expect(again.files.get('ocx:42')!.app).toBe('docs');
   });
 });
 

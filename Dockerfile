@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The shim: a Node server plus the pinned WordCraft web editor. Listens on 9980 (internal, for
+# The shim: a Node server plus the pinned web editors. Listens on 9980 (internal, for
 # Nextcloud: richdocuments' wopi_url) and 9990 (public, for browsers: public_wopi_url).
 
 # The build stage runs on the builder's own platform: what it produces (JavaScript, the editor's static

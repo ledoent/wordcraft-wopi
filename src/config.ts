@@ -17,7 +17,7 @@ export interface Config {
   proofKeyOld: string | null;
   /** Where rooms, sessions and failed saves live. Holds whole documents. */
   dataDir: string;
-  /** The editor's static files (the wordcraft-web release). */
+  /** The editors' static files, one folder per app (docs, sheets, slides): pnpm fetch-editor. */
   editorDir: string;
   /** The host page bundle (host/ built by scripts/build.mjs). */
   hostDir: string;

@@ -1,8 +1,15 @@
 {
-  "comment": "The WordCraft web editor the shim serves: craft-collab-suite (Craft Docs with co-editing), a squashed import of WordCraft 0.12.0. Pinned by the checksum GitHub publishes for the asset and the release's SHA256SUMS.txt.",
-  "name": "wordcraft-web",
-  "version": "2.0.0",
-  "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/wordcraft-web-2.0.0.zip",
-  "sha256": "b994b308a8a28f67c2b71a5adc429e6fa4dfcf238b909e6c90140092ec2b5553",
-  "folder": "wordcraft-web-2.0.0"
+  "comment": "The suite's web editors the shim serves, one folder each under editor/: craft-collab-suite v2.0.0 (published 2026-11-04). Craft Docs is a squashed import of WordCraft 0.12.0; Craft Sheets and Craft Slides are modified GridCraft and DeckCraft. Pinned by the checksums GitHub publishes for the assets and the release's SHA256SUMS.txt.",
+  "editors": {
+    "docs": {
+      "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/wordcraft-web-2.0.0.zip",
+      "sha256": "b994b308a8a28f67c2b71a5adc429e6fa4dfcf238b909e6c90140092ec2b5553",
+      "folder": "wordcraft-web-2.0.0"
+    },
+    "sheets": {
+      "url": "https://github.com/hossamTahaHussein/craft-collab-suite/releases/download/v2.0.0/craft-sheets-web-2.0.0.zip",
+      "sha256": "ebc84a53109afc9d9985be101cb850937ea4fe6034a1332c111d3dd15cad966f",
+      "folder": "craft-sheets-web-2.0.0"
+    }
+  }
 }

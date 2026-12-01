@@ -11,11 +11,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { EDITABLE_EXTENSIONS, extensionOf } from './mimetypes.js';
+import { extensionOf } from './mimetypes.js';
 
 const run = promisify(execFile);
 
-/** What the CLI reads (WordCraft's importers) and what this endpoint produces. */
+/** What the CLI reads (WordCraft's importers: documents only, so spreadsheets get Nextcloud's icon)
+ * and what this endpoint produces. */
 const INPUTS = new Set(['docx', 'docm', 'dotx', 'doc', 'odt', 'rtf', 'txt', 'md', 'html']);
 const OUTPUTS: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', txt: 'text/plain; charset=utf-8' };
 const TIMEOUT_MS = 20_000;
@@ -66,7 +67,7 @@ export class Converter {
     if (!this.cli) throw new ConvertError(501, 'Conversion is not available');
     if (!Object.hasOwn(OUTPUTS, format)) throw new ConvertError(400, `Can't convert to ${format}`);
     const ext = extensionOf(fileName) || 'docx';
-    if (!INPUTS.has(ext) && !Object.hasOwn(EDITABLE_EXTENSIONS, ext)) throw new ConvertError(400, `Can't convert .${ext} files`);
+    if (!INPUTS.has(ext)) throw new ConvertError(400, `Can't convert .${ext} files`);
     if (bytes.length > MAX_INPUT_BYTES) throw new ConvertError(413, 'The document is too large to convert');
     await this.slot();
     const dir = await mkdtemp(join(tmpdir(), 'wc-convert-'));

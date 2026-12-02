@@ -89,8 +89,13 @@ class FakeRelay implements RelayLike {
 
 class RecordingHub extends EventHub {
   sent: Array<{ sid: string; event: HostEvent }> = [];
+  /** Sessions with a page open (listening for events). */
+  open = new Set<string>();
   override send(sid: string, event: HostEvent) {
     this.sent.push({ sid, event });
+  }
+  override connected(sid: string) {
+    return this.open.has(sid);
   }
 }
 
@@ -308,13 +313,30 @@ describe('rooms and generations', () => {
     // The person typed, pressed Ctrl+S and closed the tab: the save (rev 4) carried keystrokes the
     // room never received, so the file is ahead of the room. Reusing the room would show less.
     const { session: a } = await open('a');
+    office.joinToken(a.sid);
     relay.set('ocx:42:g1', 4, 0);
     await office.save(a.sid, { bytes: await docx('typed and saved'), name: 'Plan.docx', saveAs: false, rev: 4, reason: 'user', force: false });
-    later(120_000);
+    later(20_000); // reopened straight away: a page that joined and closed is gone, however recent
     const { session: b } = await open('b');
     expect(b.generation).toBe(2);
     expect(relay.dropped).toEqual(['docs/ocx:42:g1']);
     expect(new TextDecoder().decode(await office.contents(b.sid))).toContain('typed and saved');
+  });
+
+  it('keeps a saved room while someone may still be on their way in: a page loading, or open and reconnecting', async () => {
+    const { session: a } = await open('a'); // its page hasn't asked to join yet
+    relay.set('ocx:42:g1', 4, 0);
+    await office.save(a.sid, { bytes: await docx('v4'), name: 'Plan.docx', saveAs: false, rev: 4, reason: 'autosave', force: false });
+    later(20_000);
+    expect((await open('b')).session.generation).toBe(1);
+    for (const s of state.sessionsOf('ocx:42')) office.joinToken(s.sid);
+    hub.open.add(a.sid); // a's page is open, but the relay doesn't list them this moment
+    later(120_000);
+    expect((await open('c')).session.generation).toBe(1);
+    expect(relay.dropped).toEqual([]);
+    for (const s of state.sessionsOf('ocx:42')) office.joinToken(s.sid);
+    hub.open.clear(); // every page joined, and every page has closed
+    expect((await open('d')).session.generation).toBe(2);
   });
 
   it('keeps a room someone is in, or that holds edits Nextcloud lacks', async () => {

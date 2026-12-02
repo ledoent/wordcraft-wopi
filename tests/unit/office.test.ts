@@ -304,6 +304,31 @@ describe('rooms and generations', () => {
     expect(hub.sent.some((s) => s.sid === a.sid && s.event.type === 'reload')).toBe(true);
   });
 
+  it('starts a new room from the file when the empty room holds nothing Nextcloud lacks (a Ctrl+S ahead of the room)', async () => {
+    // The person typed, pressed Ctrl+S and closed the tab: the save (rev 4) carried keystrokes the
+    // room never received, so the file is ahead of the room. Reusing the room would show less.
+    const { session: a } = await open('a');
+    relay.set('ocx:42:g1', 4, 0);
+    await office.save(a.sid, { bytes: await docx('typed and saved'), name: 'Plan.docx', saveAs: false, rev: 4, reason: 'user', force: false });
+    later(120_000);
+    const { session: b } = await open('b');
+    expect(b.generation).toBe(2);
+    expect(relay.dropped).toEqual(['docs/ocx:42:g1']);
+    expect(new TextDecoder().decode(await office.contents(b.sid))).toContain('typed and saved');
+  });
+
+  it('keeps a room someone is in, or that holds edits Nextcloud lacks', async () => {
+    const { session: a } = await open('a');
+    relay.set('ocx:42:g1', 4, 1); // someone is still editing
+    await office.save(a.sid, { bytes: await docx('v4'), name: 'Plan.docx', saveAs: false, rev: 4, reason: 'autosave', force: false });
+    later(120_000);
+    expect((await open('b')).session.generation).toBe(1);
+    relay.set('ocx:42:g1', 6, 0); // they left two edits unsaved
+    later(120_000);
+    expect((await open('c')).session.generation).toBe(1);
+    expect(relay.dropped).toEqual([]);
+  });
+
   it('keeps a room with unsaved edits; the next save conflicts instead', async () => {
     const { session: a } = await open('a');
     relay.set('ocx:42:g1', 9, 0); // nine edits, none saved (the last tab closed early)

@@ -35,6 +35,9 @@ export interface Session {
   closeButton: boolean;
   createdAt: number;
   lastSeen: number;
+  /** Its page has asked for a relay token to join the room. From then on, the person counts as in
+   * the file only while the relay lists them or their page is open. */
+  joined?: boolean;
 }
 
 export interface FileState {

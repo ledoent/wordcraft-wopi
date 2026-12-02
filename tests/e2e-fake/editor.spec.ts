@@ -52,7 +52,10 @@ test('Ctrl+S then closing at once loses nothing: the next person’s autosave do
   });
   await a.close();
   const b = await newPage();
+  // B starts a new room from the file, rather than joining the one A left (which may lack them).
+  const loadsFile = b.waitForRequest((r) => /\/api\/session\/[^/]+\/contents$/.test(r.url()), { timeout: 120_000 });
   await openDocument(b, id, await token(id));
+  await loadsFile;
   await b.waitForTimeout(5000); // past the longest autosave delay
   expect(await editorCall<string>(b, 'getText')).toContain('saved-then-closed-marker');
   expect((await stored(id)).text).toContain('saved-then-closed-marker');

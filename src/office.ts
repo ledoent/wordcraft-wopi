@@ -10,7 +10,9 @@
 // - An empty room whose edits are all in Nextcloud is never reused: the next person starts a new
 //   room from the file, which may hold more (a Ctrl+S whose last keystrokes never reached the
 //   room, or a change made elsewhere). With unsaved edits in the room it is kept, and if the file
-//   changed elsewhere the next save conflicts and people choose.
+//   changed elsewhere the next save conflicts and people choose. "Empty" means nobody in it and
+//   nobody on the way in: a page still loading, or open while it reconnects. A page that joined
+//   and closed has left, however recently it opened.
 // - A file that would start a new room must be the format its name says, undamaged: the editors
 //   open a damaged package as an empty document, which autosave would write over the real file.
 
@@ -80,7 +82,7 @@ export function tokenExpiry(ttl: number, now: number): number {
   return now + ttl;
 }
 
-/** Sessions created this recently may be about to join their room, so it isn't empty yet. */
+/** A page that hasn't asked to join its room yet may still be loading for this long. */
 const JOINING_MS = 90_000;
 const DEFAULT_TOKEN_TTL_MS = 10 * 3600_000;
 const RETRY_EVERY_MS = 10_000;
@@ -205,7 +207,7 @@ export class Office {
    * be the one that loads the file into the room. Runs under the file lock. */
   private async chooseRoom(file: FileState, info: FileInfo, role: Role): Promise<{ mode: 'collab' | 'standalone'; loadsFile: boolean }> {
     const room = await this.relay.inspect(file.app, Office.roomId(file));
-    const joining = this.state.sessionsOf(file.fileKey).filter((s) => s.generation === file.generation && s.mode === 'collab' && this.now() - s.createdAt < JOINING_MS);
+    const joining = this.state.sessionsOf(file.fileKey).filter((s) => s.generation === file.generation && s.mode === 'collab' && this.onTheWayIn(s));
     const occupied = (room?.people.length ?? 0) + joining.length > 0;
     const mtime = info.LastModifiedTime ?? null;
     const changedOutside = file.baseMtime !== null && mtime !== null && mtime !== file.baseMtime;
@@ -241,6 +243,14 @@ export class Office {
     // Otherwise the room holds edits Nextcloud doesn't have: keep them. If the file also changed
     // elsewhere, the first save conflicts and the people in the room decide.
     return { mode: 'collab', loadsFile: false };
+  }
+
+  /** Whether a session's person may be in its room though the relay doesn't list them: their page
+   * is still loading (it hasn't asked to join yet), or it is open but out of the room this moment
+   * (reconnecting). A page that joined and has since closed is gone, however recently it opened;
+   * counting it would keep a room the file is ahead of. */
+  private onTheWayIn(s: Session): boolean {
+    return this.events.connected(s.sid) || (!s.joined && this.now() - s.createdAt < JOINING_MS);
   }
 
   /** The file now opens in another editor (renamed, say, from .docx to .xlsx): start over in that
@@ -331,6 +341,10 @@ export class Office {
     const nowS = Math.floor(this.now() / 1000);
     const exp = Math.min(nowS + 12 * 3600, Math.floor(s.tokenTtl / 1000));
     if (exp <= nowS) throw new WopiError(401, 'The access token expired');
+    if (!s.joined) {
+      s.joined = true;
+      this.state.changed();
+    }
     return { token: issueToken(this.opts.relaySecret, { doc: Office.roomId({ fileKey: s.fileKey, generation: s.generation }), sub: s.sub, name: s.name, role: s.role, app: s.app, exp }, nowS) };
   }
 

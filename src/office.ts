@@ -7,8 +7,10 @@
 //   holds that message back until this module confirms the save).
 // - Saves for one file run one at a time; an older revision never overwrites a newer one; a save
 //   from a session of an old room generation is refused.
-// - A file changed outside the editor while its room is empty and fully saved starts a new room;
-//   with unsaved edits in the room, the next save conflicts and people choose.
+// - An empty room whose edits are all in Nextcloud is never reused: the next person starts a new
+//   room from the file, which may hold more (a Ctrl+S whose last keystrokes never reached the
+//   room, or a change made elsewhere). With unsaved edits in the room it is kept, and if the file
+//   changed elsewhere the next save conflicts and people choose.
 // - A file that would start a new room must be the format its name says, undamaged: the editors
 //   open a damaged package as an empty document, which autosave would write over the real file.
 
@@ -224,18 +226,20 @@ export class Office {
       }
       return { mode: 'collab', loadsFile: true };
     }
-    if (!occupied && changedOutside) {
-      if (room.rev <= file.persistedRev) {
-        // Everything in the room is in Nextcloud and the file has moved on: start afresh from it.
-        await this.newGeneration(file, 'changed-outside');
-        file.baseMtime = mtime;
-        this.state.changed();
-        // The new room is empty: this session loads the file into it.
-        return { mode: 'collab', loadsFile: true };
-      }
-      // Otherwise the room holds edits Nextcloud doesn't have: keep them; the first save
-      // conflicts and the people in the room decide.
+    if (!occupied && room.rev <= file.persistedRev) {
+      // Nobody is in the room and Nextcloud has everything it holds, perhaps more. A save the person
+      // made (Ctrl+S) carries keystrokes the editor hadn't sent to the relay yet; if their tab
+      // closed straight after, the room never got them, and reusing it would show the shorter
+      // document and autosave it over the file. Or the file changed elsewhere. Either way the
+      // file is the truth: start afresh from it.
+      await this.newGeneration(file, changedOutside ? 'changed-outside' : 'file-ahead');
+      file.baseMtime = mtime;
+      this.state.changed();
+      // The new room is empty: this session loads the file into it.
+      return { mode: 'collab', loadsFile: true };
     }
+    // Otherwise the room holds edits Nextcloud doesn't have: keep them. If the file also changed
+    // elsewhere, the first save conflicts and the people in the room decide.
     return { mode: 'collab', loadsFile: false };
   }
 

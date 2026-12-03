@@ -117,7 +117,10 @@ beforeEach(async () => {
   clock = Date.parse('2026-11-30T10:00:00Z');
   office = new Office(state, nc, relay, hub, { relaySecret: SECRET, dataDir: dir, roomGcMs: 3600_000, apps: new Set(['docs', 'sheets', 'slides']), now: () => clock });
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  state.flush(); // write now and cancel the coalescing timer, which would otherwise fire into a removed folder
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const open = (token: string, extra: Partial<Parameters<Office['open']>[0]> = {}) =>
   office.open({ wopiSrc: SRC, accessToken: token, accessTokenTtl: clock + 3600_000, lang: 'en', readonly: false, closeButton: true, ...extra });

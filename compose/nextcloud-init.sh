@@ -5,9 +5,9 @@
 # hostnames, plus the users and shares the E2E suite needs.
 set -euo pipefail
 
-RICHDOCUMENTS_VERSION=10.3.2
+RICHDOCUMENTS_VERSION=12.0.2
 RICHDOCUMENTS_URL="https://github.com/nextcloud-releases/richdocuments/releases/download/v${RICHDOCUMENTS_VERSION}/richdocuments-v${RICHDOCUMENTS_VERSION}.tar.gz"
-RICHDOCUMENTS_SHA256=f885f4b440df2c3ab6470ff4dbf7c371319f2dde709fd682a5d75fb1e1099030
+RICHDOCUMENTS_SHA256=5deacee4fa1bb8eb7068e86c6dadbdaf0e44f8c79df0298a2254f562e3ed949b
 PASSWORD=wordcraft-e2e-only
 
 occ() { su -s /bin/sh www-data -c "php /var/www/html/occ $(printf '%q ' "$@")"; }
@@ -18,7 +18,8 @@ for _ in $(seq 1 120); do
 done
 occ status --output=json | grep -q '"installed":true'
 
-# richdocuments, pinned: the app store's generic endpoint has served NC32 releases to NC33 before.
+# richdocuments, pinned: each release line fits exactly one Nextcloud major (12.x is NC 35 only), and
+# the app store's generic endpoint has served the previous major's release before.
 if [ "$(occ config:app:get richdocuments installed_version 2>/dev/null || true)" != "$RICHDOCUMENTS_VERSION" ]; then
   tmp=$(mktemp)
   curl -fsSL "$RICHDOCUMENTS_URL" -o "$tmp"
@@ -41,30 +42,7 @@ occ config:app:set richdocuments wopi_allowlist --value=172.31.240.0/24
 occ config:app:set richdocuments timeout --value=60
 occ richdocuments:activate-config --wopi-url=http://office-backend:9980 --callback-url=http://nextcloud.localhost:8080
 
-# Test accounts: an owner, five editors, a viewer. Passwords reach occ through the environment.
-ensure_user() {
-  local user=$1 name=$2
-  if ! occ user:info "$user" >/dev/null 2>&1; then
-    su -s /bin/sh www-data -c "OC_PASS='$PASSWORD' php /var/www/html/occ user:add --password-from-env --display-name='$name' '$user'"
-  fi
-}
-ensure_user owner 'Olive Owner'
-for i in 1 2 3 4 5; do ensure_user "editor$i" "Editor $i"; done
-ensure_user viewer 'Vic Viewer'
-occ group:add editors >/dev/null 2>&1 || true
-for i in 1 2 3 4 5; do occ group:adduser editors "editor$i"; done
-
-# The owner's Workshop folder: editors may change it, the viewer may read it.
-api() { curl -fsS -u "owner:$PASSWORD" -H 'OCS-APIRequest: true' -H 'Host: nextcloud.localhost:8080' "$@"; }
-api -X MKCOL "http://localhost/remote.php/dav/files/owner/Workshop" >/dev/null 2>&1 || true
-shares=$(api "http://localhost/ocs/v2.php/apps/files_sharing/api/v1/shares?path=/Workshop&format=json")
-if ! grep -q '"share_with":"editors"' <<<"$shares"; then
-  api -X POST "http://localhost/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json" \
-    -d path=/Workshop -d shareType=1 -d shareWith=editors -d permissions=31 >/dev/null
-fi
-if ! grep -q '"share_with":"viewer"' <<<"$shares"; then
-  api -X POST "http://localhost/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json" \
-    -d path=/Workshop -d shareType=0 -d shareWith=viewer -d permissions=1 >/dev/null
-fi
+# The accounts and the shared Workshop folder the E2E suite uses.
+PASSWORD=$PASSWORD bash /opt/wordcraft-wopi/test-accounts.sh
 
 echo "nextcloud-init: richdocuments $(occ config:app:get richdocuments installed_version), backend $(occ config:app:get richdocuments wopi_url)"

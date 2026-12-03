@@ -1,9 +1,10 @@
-// Every mimetype richdocuments may ask discovery about. richdocuments 10.3.2 doesn't take its list
-// from discovery: it is hardcoded (lib/Capabilities.php MIMETYPES, MIMETYPES_MSOFFICE,
-// MIMETYPES_OPTIONAL and, with secure view, SECURE_VIEW_ADDITIONAL_MIMES), and opening a type that
-// discovery lacks fails with HTTP 500 (lib/TokenManager.php getUrlSrc). So discovery answers all of
-// them; the ones the editors can't edit get a page that says so (src/pages.ts `unsupported`).
-// tests/unit/discovery.test.ts checks this list against the pinned richdocuments source.
+// Every mimetype richdocuments may ask discovery about. richdocuments (12.0.2, as 10.3.2 before it)
+// doesn't take its list from discovery: it is hardcoded (lib/Capabilities.php MIMETYPES,
+// MIMETYPES_MSOFFICE, MIMETYPES_OPTIONAL and, with secure view, SECURE_VIEW_ADDITIONAL_MIMES), and
+// opening a type that discovery lacks fails with HTTP 500 (lib/TokenManager.php getUrlSrc). So
+// discovery answers all of them; the ones the editors can't edit get a page that says so
+// (src/pages.ts `unsupported`). tests/unit/discovery.test.ts checks this list against the pinned
+// richdocuments source; scripts/richdocuments-mimetypes.mjs regenerates that fixture for a release.
 
 import { zipEntries, zipEntry } from './zip.js';
 
@@ -54,6 +55,7 @@ export const RICHDOCUMENTS_MIMETYPES = [
   // MIMETYPES_OPTIONAL
   'image/svg+xml',
   'application/pdf',
+  'application/epub+zip',
   'text/plain',
   'text/markdown',
   'text/spreadsheet',

@@ -66,7 +66,7 @@ test('a viewer can’t change a deck: Craft Slides refuses, and nothing reaches 
 });
 
 test('New presentation: richdocuments’ empty template opens, takes a slide and saves as .pptx', async ({ page }) => {
-  // richdocuments 10.3.2 emptyTemplates/template.pptx: a presentation part and nothing else.
+  // richdocuments' emptyTemplates/template.pptx (unchanged from 10.3.2 to 12.0.2): a presentation part, nothing else.
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>');

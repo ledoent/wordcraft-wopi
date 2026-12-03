@@ -343,6 +343,9 @@ async function run(): Promise<void> {
     })();
   });
 
+  // richdocuments 12 hands keyboard focus back to the office frame (after its own dialogs, say).
+  handlers.set('Grab_Focus', () => $('wc-editor').querySelector('iframe')?.focus());
+
   // Access tokens expire: ask Nextcloud for a new one a few minutes ahead.
   handlers.set('Reset_Access_Token', (values) => {
     const token = String(values.token ?? '');

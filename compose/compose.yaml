@@ -45,13 +45,14 @@ services:
     networks: [stack]
 
   nextcloud:
-    image: docker.io/library/nextcloud:33.0.10-apache@sha256:a353c1bb14d9d70a4cbd677af586a7848d1e96d26130f225db4af75100609371
+    image: docker.io/library/nextcloud:35.0.3-apache@sha256:8a7a65b8bae82a79568fec2ed9cf3e374a1944eda2a22ebe130d79463336fee3
     environment: *nextcloud-env
     depends_on:
       postgresql: { condition: service_healthy }
       redis: { condition: service_started }
     volumes:
       - ./nextcloud-init.sh:/opt/wordcraft-wopi/nextcloud-init.sh:ro
+      - ./test-accounts.sh:/opt/wordcraft-wopi/test-accounts.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H 'Host: nextcloud.localhost:8080' http://localhost/status.php | grep -q '\"installed\":true'"]
       interval: 3s

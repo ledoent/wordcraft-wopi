@@ -23,6 +23,10 @@ edits and saves.
 > Everything else richdocuments offers (.ods, .odp, .csv, .ppt, drawings…) gets a clear "not supported yet"
 > message. Upstream WordCraft is designing its own co-editing (RFC-0020), and this server is built so the editors can
 > be swapped once that lands.
+>
+> Tested against Nextcloud 35.0.3 with richdocuments 12.0.2 (the compose stack). richdocuments releases are tied to
+> one Nextcloud major each; the mimetype list this server answers is checked against the pinned release
+> (`node scripts/richdocuments-mimetypes.mjs <tag>` regenerates it).
 
 ## How it fits together
 
@@ -136,8 +140,9 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
 - **Thumbnails come from the upstream editors.** `/cool/convert-to` (PNG thumbnails, PDF) uses upstream WordCraft's
   command line for documents and upstream DeckCraft's for presentations (`cli.lock.json`), because the co-editing
   fork publishes neither. Their layout can differ slightly from the editors'. Each is used only if its self-test
-  passes at start. Spreadsheets always show Nextcloud's icon: GridCraft's command line draws no images. DeckCraft's
-  tool is large (91 MB), and the image carries it.
+  passes at start. Spreadsheets always show Nextcloud's icon: GridCraft's command line draws no images. So do .ppt
+  and .rtf files, which richdocuments 12 also sends for thumbnails and neither tool reads. DeckCraft's tool is large
+  (91 MB), and the image carries it.
 - **No locks.** Nothing is locked, because the pilot has no `files_lock` app.
 - **Closing a tab without ✕ can leave the last few edits unsaved for a while.** Edits made in the last second or
   two before the tab closed stay in the relay (on disk) until the next person opens the document. The internal
@@ -151,7 +156,7 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
 ```sh
 pnpm typecheck && pnpm lint && pnpm test                    # unit
 pnpm exec playwright test -c playwright.fake.config.ts      # browser: real editor, fake Nextcloud (no Docker)
-bash compose/e2e.sh collabora                               # real Nextcloud 33 + richdocuments 10.3.2, baseline
+bash compose/e2e.sh collabora                               # real Nextcloud 35 + richdocuments 12.0.2, baseline
 bash compose/e2e.sh wordcraft                               # the same suite against this server
 ```
 

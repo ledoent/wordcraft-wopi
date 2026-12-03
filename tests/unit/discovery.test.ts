@@ -7,7 +7,7 @@ import { APPS, EDITABLE, RICHDOCUMENTS_MIMETYPES, type App } from '../../src/mim
 import { capabilities, discoveryXml, hostPage } from '../../src/pages.js';
 import { ProofKeys } from '../../src/proof.js';
 
-const rd = JSON.parse(readFileSync(new URL('../fixtures/richdocuments-10.3.2-mimetypes.json', import.meta.url), 'utf8')) as Record<string, string[]>;
+const rd = JSON.parse(readFileSync(new URL('../fixtures/richdocuments-12.0.2-mimetypes.json', import.meta.url), 'utf8')) as Record<string, string[]>;
 const keys = new ProofKeys(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
 const xml = discoveryXml('https://office.example', keys.discoveryAttributes(), new Set(APPS));
 const doc = new DOMParser().parseFromString(xml, 'text/xml');
@@ -22,7 +22,7 @@ function urlsrc(mimetype: string, from: typeof doc = doc): string | null {
 describe('discovery', () => {
   const every = [...rd.MIMETYPES!, ...rd.MIMETYPES_MSOFFICE!, ...rd.MIMETYPES_OPTIONAL!, ...rd.SECURE_VIEW_ADDITIONAL_MIMES!];
 
-  it('answers every mimetype richdocuments 10.3.2 may ask about (else opening it is an HTTP 500)', () => {
+  it('answers every mimetype richdocuments 12.0.2 may ask about (else opening it is an HTTP 500)', () => {
     for (const m of every) expect(urlsrc(m), m).not.toBeNull();
     expect(new Set(RICHDOCUMENTS_MIMETYPES)).toEqual(new Set(every));
   });

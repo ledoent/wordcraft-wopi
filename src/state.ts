@@ -33,6 +33,10 @@ export interface Session {
   app: App;
   postMessageOrigin: string;
   closeButton: boolean;
+  /** The page offers Nextcloud's sharing sidebar (richdocuments' UI_Share). */
+  share?: boolean;
+  /** The page offers Nextcloud's versions sidebar (UI_FileVersions). */
+  versions?: boolean;
   createdAt: number;
   lastSeen: number;
   /** Its page has asked for a relay token to join the room. From then on, the person counts as in

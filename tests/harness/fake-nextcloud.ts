@@ -63,7 +63,9 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 
 function openPage(token: string, fileId: string, officePublic: string, readonly: boolean): string {
   const wopiSrc = `${ORIGIN}/index.php/apps/richdocuments/wopi/files/${fileId}_ocfake`;
-  const action = `${officePublic}/browser/wc/${process.env.UNSUPPORTED === fileId ? 'unsupported' : 'edit'}?WOPISrc=${encodeURIComponent(wopiSrc)}&lang=en&closebutton=1${readonly ? '&permission=readonly' : ''}`;
+  // Office.vue asks for the version history button except on a public share page.
+  const history = tokens.get(token)?.anonymous ? '' : '&revisionhistory=1';
+  const action = `${officePublic}/browser/wc/${process.env.UNSUPPORTED === fileId ? 'unsupported' : 'edit'}?WOPISrc=${encodeURIComponent(wopiSrc)}&lang=en&closebutton=1${history}${readonly ? '&permission=readonly' : ''}`;
   // Office.vue: a hidden form POSTs the token into the iframe; messages are JSON strings.
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>fake nextcloud</title>
 <style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style></head><body>
@@ -183,6 +185,8 @@ const server = createServer(async (req, res) => {
       IsAnonymousUser: t.anonymous,
       DisableExport: t.hideDownload,
       HideExportOption: t.hideDownload,
+      // WopiController: not on a public share, not for an old version.
+      EnableShare: !t.anonymous,
     });
   }
   if (contents && req.method === 'GET') {

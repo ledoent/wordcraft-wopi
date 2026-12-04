@@ -49,6 +49,22 @@ body {
 #wc-close:focus-visible {
   background: #f0efe9;
 }
+.wc-action {
+  border: 1px solid #d6d6d0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 3px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.wc-action[hidden] {
+  display: none;
+}
+.wc-action:hover,
+.wc-action:focus-visible {
+  background: #f0efe9;
+}
 #wc-banner {
   display: flex;
   align-items: center;
@@ -99,8 +115,13 @@ body {
     color: #a9a9b0;
   }
   #wc-close:hover,
-  #wc-close:focus-visible {
+  #wc-close:focus-visible,
+  .wc-action:hover,
+  .wc-action:focus-visible {
     background: #2c2c32;
+  }
+  .wc-action {
+    border-color: #44444a;
   }
   #wc-banner {
     background: #3a2c12;

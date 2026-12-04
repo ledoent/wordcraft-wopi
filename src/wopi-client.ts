@@ -71,6 +71,8 @@ export interface FileInfo {
   HidePrintOption?: boolean;
   WatermarkText?: string;
   TemplateSource?: string;
+  /** richdocuments: the file can be shared from the editor (not for link guests or old versions). */
+  EnableShare?: boolean;
   [key: string]: unknown;
 }
 

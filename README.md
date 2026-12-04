@@ -147,9 +147,16 @@ For the retired pilot (`ledoent/infra` `deployments/nextcloud-demo`), the swap i
 - **Closing a tab without ✕ can leave the last few edits unsaved for a while.** Edits made in the last second or
   two before the tab closed stay in the relay (on disk) until the next person opens the document. The internal
   `/metrics` reports how many rooms are in that state.
-- **The editor's own Version history panel is empty.** The relay is told to keep no versions, because Nextcloud
-  has its own. Use Nextcloud's versions sidebar; restoring a version there while the document is open reloads
-  everyone.
+- **The editors' own Share and Version history don't know about Nextcloud.** Craft Docs' Share button opens its
+  export page (the copies download to the computer; nothing is shared), and its Version history panel is empty,
+  because the relay is told to keep no versions when Nextcloud has its own. The page's bar has Nextcloud's: **Share**
+  and **Versions** open Nextcloud's sidebar on that tab, as Collabora's buttons do, for signed-in people (not link
+  guests or old versions). Restoring a version there while the document is open reloads everyone. In Nextcloud
+  35.0.3 the sidebar opens partly under the document: the Viewer measures the sidebar while it is still sliding in
+  (`getViewerWidthBesideSidebar`), and Collabora gets the same.
+- **Links the editors open are filtered.** Web and mail links in a document open in a new tab with no way back into
+  the editor; `javascript:`, `data:` and other schemes open nothing, and nor do the editors' Help › Community and
+  About links to the suite's GitHub.
 
 ## Tests
 

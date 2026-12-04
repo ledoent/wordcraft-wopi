@@ -100,6 +100,21 @@ test('a viewer can read but not change the file', async ({ browser }) => {
   await page.close();
 });
 
+test('Share and Versions open Nextcloud’s sidebar on that tab, beside the document', async ({ browser }) => {
+  test.skip(BACKEND === 'collabora', 'Collabora draws its Share button inside its own canvas');
+  const id = await uploadToWorkshop(`${unique('sidebar')}.docx`, await makeDocx(['Share me']));
+  const page = await signedIn(browser, 'owner');
+  await openInOffice(page, id);
+  const office = page.frameLocator('iframe.office-viewer__iframe');
+  await office.locator('#wc-share').click();
+  await expect(page.locator('#tab-button-sharing')).toHaveAttribute('aria-selected', 'true');
+  await office.locator('#wc-versions').click();
+  await expect(page.locator('#tab-button-files_versions')).toHaveAttribute('aria-selected', 'true');
+  // The document stays open beside it.
+  await expect(page.locator('iframe.office-viewer__iframe')).toBeVisible();
+  await page.close();
+});
+
 test('an .odt stays an .odt', async ({ browser }) => {
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });

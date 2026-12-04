@@ -214,6 +214,8 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
     name: s.name,
     lang: s.lang,
     closeButton: s.closeButton,
+    share: Boolean(s.share),
+    versions: Boolean(s.versions),
     tokenTtl: s.tokenTtl,
     postMessageOrigin: s.postMessageOrigin,
     relayUrl: `${wsOrigin}/relay`,
@@ -249,6 +251,7 @@ export async function startShim(config: Config = loadConfig()): Promise<Shim> {
         lang: (q.lang ?? 'en').slice(0, 20),
         readonly: q.permission === 'readonly',
         closeButton: q.closebutton === '1',
+        revisionHistory: q.revisionhistory === '1',
       });
       return sendHost(reply, editConfig(session));
     } catch (e) {

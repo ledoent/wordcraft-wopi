@@ -21,6 +21,10 @@ export interface HostConfig {
   name?: string;
   lang?: string;
   closeButton?: boolean;
+  /** Offer Nextcloud's sharing sidebar. */
+  share?: boolean;
+  /** Offer Nextcloud's versions sidebar. */
+  versions?: boolean;
   /** When the WOPI access token expires (epoch ms). */
   tokenTtl?: number;
   relayUrl?: string;
@@ -50,6 +54,8 @@ export function hostPage(config: HostConfig): string {
   <span id="wc-title">${title}</span>
   <span id="wc-status" role="status" aria-live="polite"></span>
   <span id="wc-people"></span>
+  <button type="button" id="wc-share" class="wc-action" hidden title="Share this file in Nextcloud">Share</button>
+  <button type="button" id="wc-versions" class="wc-action" hidden title="This file's versions in Nextcloud">Versions</button>
   <button type="button" id="wc-close" hidden aria-label="Close document">&#x2715;</button>
 </header>
 <div id="wc-banner" role="alert" hidden><span id="wc-banner-text"></span><span id="wc-banner-actions"></span></div>

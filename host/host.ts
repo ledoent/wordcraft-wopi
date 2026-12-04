@@ -20,6 +20,8 @@ interface Config {
   name?: string;
   lang?: string;
   closeButton?: boolean;
+  share?: boolean;
+  versions?: boolean;
   tokenTtl?: number;
   relayUrl?: string;
   editorSrc?: string;
@@ -262,6 +264,17 @@ async function run(): Promise<void> {
   } as Options);
   $('wc-loading').remove();
 
+  // Links the editor opens go through window.open in its frame, which is on this page's origin: a
+  // hyperlink in the document, and the suite's own Help › Community and About links. Web and mail
+  // links open in a new tab that can't reach back into the editor (noopener); other schemes
+  // (javascript:, data:, file:) and the suite's project pages, which aren't this site's help, open
+  // nothing.
+  let blockedLinks = 0;
+  guardLinks($('wc-editor').querySelector('iframe'), () => {
+    blockedLinks++;
+    say("That link isn't opened here");
+  });
+
   // Ctrl+S in Craft Sheets and Craft Slides is the page's to handle. While co-editing, Craft Sheets
   // 2.0.0 has answered it with "no file system in the browser" (seen in CI) instead of handing the
   // page the file; Craft Slides hands over its own .deckcraft, to be exported again as .pptx and
@@ -332,6 +345,18 @@ async function run(): Promise<void> {
     })();
   });
 
+  // Nextcloud's own sharing and version history, in its sidebar beside the document, as
+  // Collabora's Share and Version history buttons do. The editors' own Share (an export page) and
+  // Version history (the editor's in-session list) don't know about Nextcloud. richdocuments says
+  // when each applies: no sharing for link guests or old versions (EnableShare), versions only for
+  // signed-in people (revisionhistory).
+  const share = $<HTMLButtonElement>('wc-share');
+  share.hidden = !cfg.share;
+  share.addEventListener('click', () => post('UI_Share'));
+  const versions = $<HTMLButtonElement>('wc-versions');
+  versions.hidden = !cfg.versions;
+  versions.addEventListener('click', () => post('UI_FileVersions'));
+
   // Nextcloud is about to restore a version: save, tell the shim, then let Nextcloud go ahead.
   handlers.set('Host_VersionRestore', (values) => {
     if (values.Status !== 'Pre_Restore') return;
@@ -371,5 +396,38 @@ async function run(): Promise<void> {
   events.addEventListener('notice', (e) => showBanner((JSON.parse((e as MessageEvent).data) as { message: string }).message));
 
   // For tests and the page's own diagnostics.
-  (window as unknown as { wordcraftWopi: unknown }).wordcraftWopi = { editor, saveNow, state: () => ({ currentRev, persistedRev, loaded }) };
+  (window as unknown as { wordcraftWopi: unknown }).wordcraftWopi = { editor, saveNow, state: () => ({ currentRev, persistedRev, loaded, blockedLinks }) };
+}
+
+/** The suite's project pages: Help › Community, About. */
+const PROJECT_PAGES = /^https:\/\/github\.com\/hossamtahahussein\//i;
+
+/** Replace window.open in the editor's frame, and again each time the frame loads a page. */
+function guardLinks(frame: HTMLIFrameElement | null, onBlocked: (url: string) => void): void {
+  if (!frame) return;
+  const patch = () => {
+    let win: (Window & { __wcLinks?: boolean }) | null;
+    try {
+      win = frame.contentWindow as (Window & { __wcLinks?: boolean }) | null;
+      if (!win || win.__wcLinks) return;
+    } catch {
+      return; // not (yet) on this origin
+    }
+    const open = win.open.bind(win);
+    win.__wcLinks = true;
+    win.open = ((url?: string | URL) => {
+      let target: URL | null = null;
+      try {
+        target = new URL(String(url ?? ''), win.location.href);
+      } catch {}
+      if (!target || !['http:', 'https:', 'mailto:'].includes(target.protocol) || PROJECT_PAGES.test(target.href)) {
+        onBlocked(String(url));
+        return null;
+      }
+      open(target.href, '_blank', 'noopener,noreferrer');
+      return null;
+    }) as typeof win.open;
+  };
+  frame.addEventListener('load', patch);
+  patch();
 }

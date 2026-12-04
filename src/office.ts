@@ -43,6 +43,8 @@ export interface OpenRequest {
   lang: string;
   readonly: boolean;
   closeButton: boolean;
+  /** richdocuments' `revisionhistory=1`: Nextcloud can show this person the file's versions. */
+  revisionHistory?: boolean;
 }
 
 export interface OpenResult {
@@ -193,6 +195,9 @@ export class Office {
         app,
         postMessageOrigin: String(info.PostMessageOrigin || src.origin),
         closeButton: req.closeButton,
+        // Nextcloud's sharing and versions sidebars: never for link guests or an old version.
+        share: Boolean(info.EnableShare) && !isVersion && !info.IsAnonymousUser,
+        versions: Boolean(req.revisionHistory) && !isVersion && !info.IsAnonymousUser,
         createdAt: this.now(),
         lastSeen: this.now(),
       };
@@ -298,6 +303,7 @@ export class Office {
       lang: old.lang,
       readonly: old.role === 'view',
       closeButton: old.closeButton,
+      revisionHistory: old.versions,
     });
     this.state.sessions.delete(sid);
     this.state.changed();

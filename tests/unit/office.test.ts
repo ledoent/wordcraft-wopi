@@ -148,6 +148,21 @@ describe('opening', () => {
     expect([session.role, session.mode, session.version]).toEqual(['view', 'standalone', '7']);
   });
 
+  it('offers Nextcloud’s Share and Versions as richdocuments allows: not to link guests, not on old versions', async () => {
+    nc.info.set('u', { EnableShare: true });
+    const { session: user } = await open('u', { revisionHistory: true });
+    expect([user.share, user.versions]).toEqual([true, true]);
+    nc.info.set('n', { EnableShare: false });
+    const { session: plain } = await open('n');
+    expect([plain.share, plain.versions]).toEqual([false, false]);
+    nc.info.set('g', { EnableShare: true, IsAnonymousUser: true, UserId: 'Guest-1' });
+    const { session: guest } = await open('g', { revisionHistory: true });
+    expect([guest.share, guest.versions]).toEqual([false, false]);
+    nc.info.set('o', { EnableShare: true });
+    const { session: old } = await open('o', { wopiSrc: `${SRC}_7`, revisionHistory: true });
+    expect([old.share, old.versions]).toEqual([false, false]);
+  });
+
   it('refuses what it cannot honour: secure view, hidden downloads, other formats', async () => {
     nc.info.set('w', { WatermarkText: 'CONFIDENTIAL' });
     await expect(open('w')).rejects.toBeInstanceOf(OpenRefused);
